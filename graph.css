@@ -1,0 +1,190 @@
+.rg-viewport {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 100%;
+  overflow: hidden;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  color: #293a38;
+  background-color: #f7f8f4;
+  background-image: radial-gradient(circle, #c8d0c9 0.9px, transparent 1.15px);
+  background-size: 20px 20px;
+  font-family: "Inter", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+}
+.rg-viewport:focus-visible { box-shadow: inset 0 0 0 2px #3b9088; }
+.rg-viewport.rg-panning, .rg-panning * { cursor: grabbing; }
+.rg-viewport.rg-connecting { cursor: crosshair; }
+.rg-world {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+}
+.rg-lines, .rg-cards {
+  position: absolute;
+  display: block;
+  top: 0;
+  left: 0;
+  overflow: visible;
+}
+.rg-cards { width: 0; height: 0; }
+.rg-lines { pointer-events: none; }
+.rg-wire, .rg-draft, .rg-wire-hit {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.rg-wire { stroke: #768792; stroke-width: 2px; pointer-events: none; }
+.rg-wire-hit { stroke: transparent; stroke-width: 15px; pointer-events: stroke; cursor: pointer; outline: none; }
+.rg-wire-hit:focus-visible + .rg-wire, .rg-connection:hover .rg-wire, .rg-chosen .rg-wire {
+  stroke: #0b8179;
+  stroke-width: 3px;
+}
+.rg-cut { cursor: pointer; pointer-events: all; outline: none; }
+.rg-cut circle { fill: #fff; stroke: #0b8179; stroke-width: 1.4px; }
+.rg-cut path { fill: none; stroke: #13655e; stroke-linecap: round; stroke-width: 1.7px; }
+.rg-cut:focus-visible circle { stroke-width: 3px; }
+.rg-draft { stroke: #087a72; stroke-width: 2px; stroke-dasharray: 5 4; pointer-events: none; }
+.rg-card {
+  --rg-color: #13857e;
+  --rg-ink: #12645c;
+  --rg-tint: #e1f2ed;
+  --rg-border: #b4d3c9;
+  box-sizing: border-box;
+  position: absolute;
+  width: 154px;
+  height: 82px;
+  border-radius: 11px;
+  background: #fff;
+  border: 1px solid var(--rg-border);
+  box-shadow: 0 3px 7px #1d302411, 0 1px 1px #1d302409;
+  color: #293a38;
+}
+.rg-card.rg-start {
+  --rg-color: #419766;
+  --rg-ink: #2b7148;
+  --rg-tint: #e4f1e5;
+  --rg-border: #b9d6bd;
+}
+.rg-card.rg-call_action {
+  --rg-color: #8963b0;
+  --rg-ink: #694a91;
+  --rg-tint: #f1ebf9;
+  --rg-border: #d4c7e3;
+}
+.rg-card.rg-wait {
+  --rg-color: #ca9236;
+  --rg-ink: #8c641e;
+  --rg-tint: #fbf1d9;
+  --rg-border: #e2cea7;
+}
+.rg-card.rg-pose {
+  --rg-color: #4889a4;
+  --rg-ink: #3a6c84;
+  --rg-tint: #e5f1f5;
+  --rg-border: #c0d6de;
+}
+.rg-card.rg-selected {
+  z-index: 2;
+  border-color: var(--rg-color);
+  outline: 2px solid var(--rg-color);
+  outline-offset: 2px;
+  box-shadow: 0 4px 10px #25392d1a;
+}
+.rg-card.rg-moving { z-index: 4; box-shadow: 0 7px 16px #1f342424; }
+.rg-card-body {
+  box-sizing: border-box;
+  appearance: none;
+  border: 0;
+  border-radius: 10px;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+  color: inherit;
+  overflow: hidden;
+  font: inherit;
+  text-align: start;
+  cursor: grab;
+}
+.rg-card-body:active, .rg-moving .rg-card-body { cursor: grabbing; }
+.rg-card-body:focus-visible { outline: 2px solid #287d76; outline-offset: 3px; }
+.rg-card-head {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 41px;
+  padding: 2px 12px 0;
+  background: var(--rg-tint);
+  color: var(--rg-ink);
+  box-shadow: inset 0 3px var(--rg-color);
+}
+.rg-card-head .rg-label { font-size: 14px; line-height: 20px; font-weight: 650; letter-spacing: .01em; }
+.rg-icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
+.rg-start .rg-icon { fill: currentColor; stroke-width: 1.2px; }
+.rg-meta {
+  display: flex;
+  flex: 1;
+  gap: 5px;
+  align-items: center;
+  padding: 0 12px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.rg-param {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #46564f;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.rg-param + .rg-param { margin-left: auto; padding-left: 7px; border-left: 1px solid #e1e7e1; flex-shrink: 0; }
+.rg-port {
+  appearance: none;
+  box-sizing: border-box;
+  position: absolute;
+  z-index: 3;
+  top: 42px;
+  width: 22px;
+  height: 23px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--rg-color);
+  transform: translate(-50%, -50%);
+  cursor: crosshair;
+}
+.rg-in { left: -1px; }
+.rg-out { left: calc(100% + 1px); }
+.rg-port::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--rg-color);
+  background: #fff;
+  transform: translate(-50%, -50%);
+}
+.rg-port:hover::after, .rg-port:focus-visible::after, .rg-port-armed::after { background: var(--rg-color); box-shadow: 0 0 0 3px var(--rg-tint); }
+.rg-port:focus-visible { outline: 1px dashed #276960; border-radius: 50%; }
+@media (pointer: coarse) { .rg-port { width: 32px; height: 40px; } }

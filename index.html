@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#152c2c">
+  <title>RobanStudio · 动作编程工作台</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23162e2d'/%3E%3Cpath d='m6 9 7-2v17l-7 2zm10-3 7-2v11l-7 2zm0 14 7-2v7l-7 2z' fill='%23b8edbb'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="graph.css">
+  <link rel="stylesheet" href="actions.css">
+  <script defer src="core.js"></script>
+  <script defer src="graph.js"></script>
+  <script defer src="actions.js"></script>
+  <script defer src="studio.js"></script>
+</head>
+<body>
+<header class="appbar">
+  <div class="logo"><span class="logomark" aria-hidden="true"><i></i><i></i><i></i></span>Roban<span>Studio</span></div>
+  <div class="project-cell"><i data-icon="file"></i><input id="project-name" aria-label="工程名称" maxlength="80" value="头部动作演示" title="点击修改工程名称"></div>
+  <nav class="files" aria-label="工程文件">
+    <button id="new-project" class="top-tool" title="新建工程"><i data-icon="new"></i><span>新建</span></button>
+    <button id="open-project" class="top-tool" title="打开工程 JSON"><i data-icon="folder"></i><span>打开</span></button>
+    <button id="save-project" class="top-tool" title="保存工程 JSON"><i data-icon="save"></i><span>保存工程</span></button>
+    <button id="export-python" class="export"><i data-icon="download"></i>导出 Python</button>
+  </nav>
+  <input id="project-file" type="file" accept=".json,application/json" hidden>
+</header>
+<main class="workspace">
+  <aside class="toolbox" aria-label="编程工具箱">
+    <div class="toolbox-title"><i data-icon="blocks"></i><h2>工具箱</h2></div>
+    <div class="side-tabs"><button id="tab-blocks" class="active" aria-pressed="true">程序块</button><button id="tab-actions" aria-pressed="false">动作库</button></div>
+    <div id="shelf" class="shelf"></div>
+    <div class="controller"><div class="board-icon"><i data-icon="cpu"></i></div><div><strong>经典 Roban</strong><small>BodyHub · 22 个关节</small></div></div>
+  </aside>
+  <section class="center" aria-label="编程画布与输出">
+    <section class="canvas-area">
+      <div class="section-bar"><div class="section-heading"><i data-icon="workflow"></i><h1>程序画布</h1><span id="block-count" class="count"></span></div>
+        <div class="history"><button id="undo" class="iconbtn" aria-label="撤销" title="撤销 (Ctrl+Z)"><i data-icon="undo"></i></button><button id="redo" class="iconbtn" aria-label="重做" title="重做 (Ctrl+Shift+Z)"><i data-icon="redo"></i></button></div></div>
+      <div class="canvas-wrap"><div id="canvas" aria-label="积木画布"></div>
+        <div class="canvas-tools"><button id="zoom-out" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button><button id="zoom-level" title="恢复原始缩放">100%</button><button id="zoom-in" title="放大" aria-label="放大"><i data-icon="plus"></i></button><span></span><button id="fit" title="适应画布" aria-label="适应画布"><i data-icon="fit"></i></button></div>
+      </div>
+      <div class="canvas-hint"><i data-icon="mouse"></i><span>拖动积木调整位置，连接左右端口安排顺序</span></div>
+    </section>
+    <section class="output" aria-label="程序输出">
+      <div class="output-bar"><div class="output-tabs"><button class="active" id="tab-code" aria-pressed="true"><i data-icon="code"></i>Python 预览</button><button id="tab-sequence" aria-pressed="false"><i data-icon="list"></i>执行顺序</button></div><button id="copy-code" class="copy"><i data-icon="copy"></i><span>复制代码</span></button></div>
+      <div id="code-pane" class="code-pane" tabindex="0" aria-label="导出 Python 源代码"></div>
+      <div id="sequence-pane" class="sequence-pane" hidden></div>
+    </section>
+  </section>
+  <aside class="inspector" aria-label="积木属性">
+    <div class="section-bar inspector-title"><div class="section-heading"><i data-icon="sliders"></i><h2>积木属性</h2></div></div>
+    <div id="fields" class="fields"></div>
+  </aside>
+</main>
+<footer class="statusbar"><span><i id="save-dot"></i><span id="save-status">本地工作区</span></span><span id="program-status"></span></footer>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<noscript>请启用 JavaScript 以使用 RobanStudio。</noscript>
+</body></html>
