@@ -223,7 +223,11 @@
       pane.scrollTop=top;
     }
     if(scrollCode && activeCode){const pane=$("code-pane"),main=pane.querySelector("[data-main]");if(main)pane.scrollTop=main.getBoundingClientRect().top-pane.getBoundingClientRect().top+pane.scrollTop-6;scrollCode=false;}
-    const seq=$("sequence-pane");seq.innerHTML=result.ordered.map((n,i)=>'<div class="sequence-row"><b>'+String(i+1).padStart(2,"0")+'</b>'+esc(TYPES[n.type])+'<small>'+esc(n.type==="call_action"?project.actions.find(a=>a.id===n.params.action_id).name:n.type==="move_joint"?core.jointName(n.params.joint_id)+" · "+n.params.target_deg+"°":n.type==="pose"?n.params.targets.length+" 个关节":n.type==="wait"?n.params.duration_ms+" ms":"")+'</small></div>').join("");
+    const detail=n=>n.type==="call_action"?(project.actions.find(a=>a.id===n.params.action_id)?.name||"选择动作"):n.type==="move_joint"?core.jointName(n.params.joint_id)+" · "+n.params.target_deg+"°":n.type==="pose"?n.params.targets.length+" 个关节":n.type==="wait"?n.params.duration_ms+" ms":"";
+    const row=(n,i,detached)=>'<div class="sequence-row'+(detached?" detached":"")+'"><b class="'+(detached?"dash":"")+'">'+(detached?"—":String(i+1).padStart(2,"0"))+'</b>'+esc(TYPES[n.type])+'<small>'+esc(detail(n))+'</small></div>';
+    let rows=result.ordered.map((n,i)=>row(n,i,false)).join("");
+    if(result.detached.length){rows+='<div class="sequence-detached">'+result.detached.length+' 个积木未接入主程序</div>'+result.detached.map(n=>row(n,0,true)).join("");}
+    const seq=$("sequence-pane");seq.innerHTML=rows;
     $("program-status").textContent=result.detached.length?result.detached.length+" 个积木未接入主程序":"主程序已连接";
   }
   function render(fields=true){
