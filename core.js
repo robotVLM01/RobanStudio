@@ -151,6 +151,7 @@
       requireValue(record(node) && nonemptyString(node.id), "每块积木都需要文本 ID");
       requireValue(!nodes.has(node.id), "积木 ID 重复：" + node.id);
       requireValue(Number.isFinite(node.x) && Number.isFinite(node.y), "积木「" + node.id + "」缺少有效坐标");
+      requireValue(node.name === undefined || typeof node.name === "string", "积木「" + node.id + "」的名称必须是文本");
       checkParams(node, actionIds);
       nodes.set(node.id, node);
       if (node.type === "start") {
@@ -268,15 +269,16 @@
     for (const node of ordered) {
       const p = node.params;
       if (node.type === "start") continue;
+      const tag = (node.name || "").trim() ? commentText(node.name.trim()) : "";
       if (node.type === "call_action") {
         const action = functions.get(p.action_id);
-        lines.push(indent + action.symbol + "()  # " + action.name);
+        lines.push(indent + action.symbol + "()  # " + (tag ? action.name + " · " + tag : action.name));
       } else if (node.type === "wait") {
-        lines.push(indent + "rospy.sleep(" + p.duration_ms + " / 1000.0)");
+        lines.push(indent + "rospy.sleep(" + p.duration_ms + " / 1000.0)" + (tag ? "  # " + tag : ""));
       } else {
         const targets = node.type === "pose" ? p.targets : [p];
         const pairs = targets.map(target => target.joint_id + ": " + target.target_deg);
-        lines.push(indent + "move_to({" + pairs.join(", ") + "}, " + p.duration_ms + ")");
+        lines.push(indent + "move_to({" + pairs.join(", ") + "}, " + p.duration_ms + ")" + (tag ? "  # " + tag : ""));
       }
     }
     if (usesMotion) lines.push("    finally:", "        ResetBodyhub()");

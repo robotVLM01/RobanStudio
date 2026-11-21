@@ -257,8 +257,9 @@
       const header = html("span","rg-card-head");
       const icon = svg("svg",{class:"rg-icon",viewBox:"0 0 20 20","aria-hidden":"true"});
       icon.innerHTML = def.icon;
+      const customName = (node.name || "").trim();
       const label = html("span","rg-label");
-      label.textContent = def.title;
+      label.textContent = customName || def.title;
       header.append(icon,label);
       const meta = html("span","rg-meta");
       const params = blockText(node, project.actions || []);
@@ -267,7 +268,7 @@
         el.textContent = param;
         meta.append(el);
       }
-      main.title = [def.title, ...params].join(" · ");
+      main.title = [(customName ? customName + " · " + def.title : def.title), ...params].join(" · ");
       main.append(header,meta);
       main.addEventListener("click",event => {
         if (event.detail === 0 && api.onSelect) api.onSelect(node.id);

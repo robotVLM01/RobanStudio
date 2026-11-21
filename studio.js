@@ -163,7 +163,9 @@
   function inspector(){
     const el=$("fields"), n=node();if(!n){el.replaceChildren();return;}
     const p=n.params, set=fn=>change(d=>fn(d.nodes.find(x=>x.id===n.id).params));
-    let markup=showSelection(n.type,n.type);
+    const setNode=fn=>change(d=>fn(d.nodes.find(x=>x.id===n.id)));
+    let markup=showSelection(n.type,n.name?.trim()||n.id);
+    markup+=field("积木名称",'<input id="field-name" type="text" value="'+esc(n.name||"")+'" maxlength="40" placeholder="'+esc(TYPES[n.type])+'" aria-label="积木名称">');
     const duration=(label)=>asNumber("field-duration",label,p.duration_ms,n.type==="wait"?0:10,"ms",n.type==="wait"?1:10)
       + (n.type==="wait"?"":'<p class="field-note">BodyHub 轨迹时间以 10 ms 为一格。</p>');
     if(n.type==="move_joint"){
@@ -182,6 +184,7 @@
     }else markup+='<p class="field-note">程序从这里开始，沿右侧端口的连线依次执行。</p>';
     if(n.type!=="start")markup+='<div class="field-footer"><button class="danger" id="delete-block">'+icon("trash")+'移除积木</button></div>';
     el.innerHTML=markup;
+    const nameInput=$("field-name");if(nameInput)nameInput.onchange=()=>{const v=nameInput.value.trim();setNode(q=>{if(v)q.name=v;else delete q.name;});};
     function bindNum(id,fn){const input=$(id);if(input)input.onchange=()=>{if(!input.checkValidity()){
       toast(id==="field-duration"&&n.type!=="wait"?"运动时长须为 10 ms 的正整数倍":"输入值超出有效范围",true);inspector();return;
     }fn(input.valueAsNumber);};}
