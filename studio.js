@@ -15,7 +15,8 @@
     minus:'<path d="M5 12h14"/>',plus:'<path d="M5 12h14m-7-7v14"/>',fit:'<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/><rect x="9" y="9" width="6" height="6"/>',
     mouse:'<path d="M5 3v17l4.5-4.5 3.5 6 3-2-3.5-6H20z"/>',code:'<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18"/>',list:'<path d="M8 6h13M8 12h13M8 18h13m-18-12h1m-1 6h1m-1 6h1"/>',
     copy:'<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',sliders:'<path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-    grip:'<path d="M8 5h.1m7 0h.1M8 12h.1m7 0h.1M8 19h.1m7 0h.1" stroke-width="3.2"/>',edit:'<path d="m4 16-1 5 5-1L21 7l-4-4L4 16Zm10-10 4 4"/>',trash:'<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>'
+    grip:'<path d="M8 5h.1m7 0h.1M8 12h.1m7 0h.1M8 19h.1m7 0h.1" stroke-width="3.2"/>',edit:'<path d="m4 16-1 5 5-1L21 7l-4-4L4 16Zm10-10 4 4"/>',trash:'<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
+    share:'<circle cx="6" cy="12" r="2.4"/><circle cx="18" cy="6" r="2.4"/><circle cx="18" cy="18" r="2.4"/><path d="m8.2 10.9 7.6-3.9m-7.6 6 7.6 3.9"/>',import:'<path d="M4 5h16v14H4z"/><path d="M12 7v7m-3-3 3 3 3-3"/>'
   };
   const TYPES = {start:"开始",move_joint:"关节转到",pose:"同步姿态",wait:"等待",call_action:"调用动作"};
   const icon = key => '<svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' + (iconPaths[key] || "") + "</svg>";
@@ -24,6 +25,11 @@
   const badge = t => '<span class="studio-type t-'+t+'">'+icon(t)+'</span>';
   const copy = x => JSON.parse(JSON.stringify(x));
   const uid = prefix => prefix + "_" + (globalThis.crypto?.randomUUID?.() || (Date.now().toString(36) + Math.random().toString(36).slice(2)));
+  const b64encode = s => { const bytes=new TextEncoder().encode(s); let bin=""; bytes.forEach(b=>bin+=String.fromCharCode(b)); return btoa(bin); };
+  const b64decode = b64 => { const bin=atob(b64); const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0)); return new TextDecoder().decode(bytes); };
+  const ACTION_PREFIX = "ROBAN:ACT:1:";
+  function encodeAction(action){ return ACTION_PREFIX + b64encode(JSON.stringify({name:action.name, tracks:action.tracks})); }
+  function decodeAction(code){ code=String(code||"").trim(); if(!code.startsWith(ACTION_PREFIX)) throw new Error("这不是有效的动作分享码"); return JSON.parse(b64decode(code.slice(ACTION_PREFIX.length))); }
   const blank = name => ({version:2,name,canvases:[{id:"c1",name:"画布 1",nodes:[{id:"s1",type:"start",x:50,y:115,params:{}}],edges:[]}],actions:[]});
   function example() {
     const p=blank("头部动作演示");
@@ -141,6 +147,59 @@
       }
     }});
   }
+  function showTextDialog(opts){
+    const dialog=document.createElement("dialog");
+    dialog.className="ra-dialog share-dialog";
+    const closeDialog=()=>{ dialog.close(); dialog.remove(); };
+    const heading=document.createElement("h2");heading.textContent=opts.title;
+    const header=document.createElement("header");header.className="ra-header";
+    const close=document.createElement("button");close.type="button";close.className="ra-quiet";close.textContent="关闭";close.onclick=closeDialog;
+    header.append(heading,close);
+    const body=document.createElement("div");body.className="share-body";
+    const sub=document.createElement("p");sub.className="share-sub";sub.textContent=opts.subtitle||"";
+    const ta=document.createElement("textarea");ta.className="share-text";ta.value=opts.value||"";ta.readOnly=!!opts.readOnly;ta.placeholder=opts.placeholder||"";ta.rows=5;ta.spellcheck=false;
+    body.append(sub,ta);
+    const footer=document.createElement("footer");footer.className="ra-footer";
+    const btns=document.createElement("div");btns.className="ra-footer-buttons";
+    const cancel=document.createElement("button");cancel.type="button";cancel.className="ra-quiet";cancel.textContent="取消";cancel.onclick=closeDialog;
+    const confirm=document.createElement("button");confirm.type="button";confirm.className="ra-primary";confirm.textContent=opts.confirmText||"确定";
+    confirm.onclick=async()=>{ let ok; try{ ok=opts.onConfirm?await opts.onConfirm(ta.value):true; }catch(e){ toast(e.message||"操作失败",true); return; } if(ok!==false)closeDialog(); };
+    btns.append(cancel,confirm);footer.append(btns);
+    dialog.append(header,body,footer);
+    document.body.append(dialog);
+    dialog.addEventListener("cancel",e=>{ e.preventDefault(); closeDialog(); });
+    dialog.showModal();
+    if(!opts.readOnly)ta.focus();
+  }
+  function shareAction(a){
+    const code=encodeAction(a);
+    showTextDialog({
+      title:"分享动作「"+a.name+"」",
+      subtitle:"把下面的分享码发给对方，对方在“动作库”里点“导入动作”并粘贴即可。",
+      value:code,readOnly:true,confirmText:"复制码",
+      onConfirm:async()=>{ try{ if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(code);
+        else {const el=document.createElement("textarea");el.value=code;document.body.append(el);el.select();const ok=document.execCommand("copy");el.remove();if(!ok)throw Error();}
+        toast("已复制分享码"); }catch{ toast("复制失败，请手动选择复制",true); } }
+    });
+  }
+  function importAction(){
+    showTextDialog({
+      title:"导入动作",
+      subtitle:"粘贴收到的动作分享码。",
+      value:"",readOnly:false,placeholder:"粘贴分享码…",confirmText:"导入",
+      onConfirm:(value)=>{
+        const data=decodeAction(value);
+        if(!data || typeof data.name!=="string" || !data.name.trim() || !data.tracks)throw new Error("分享码内容不完整");
+        const base=data.name.trim();
+        let name=base, n=2;
+        while(project.actions.some(x=>x.name===name)){name=base+" ("+n+")";n++;}
+        const action={id:uid("action"),name,tracks:data.tracks};
+        core.validateAction(action);
+        change(p=>{p.actions.push(action);});
+        toast("已导入动作「"+name+"」");
+      }
+    });
+  }
   function shelf() {
     const el=$("shelf");el.replaceChildren();
     $("tab-blocks").classList.toggle("active",shelfTab==="blocks");$("tab-actions").classList.toggle("active",shelfTab==="actions");
@@ -158,9 +217,12 @@
       const g=group("工程动作");
       for(const a of project.actions){const row=document.createElement("div");row.className="library-row";
         const b=document.createElement("button");b.className="library-main";b.innerHTML=badge("call_action")+"<span>"+esc(a.name)+"</span>";b.title="插入动作调用";b.onclick=()=>add("call_action",undefined,undefined,a.id);draggable(b,"call_action",a.id);
-        const edit=document.createElement("button");edit.className="iconbtn";edit.innerHTML=icon("edit");edit.title="编辑动作";edit.setAttribute("aria-label","编辑动作 "+a.name);edit.onclick=()=>openAction(a.id);row.append(b,edit);g.append(row);}
+        const edit=document.createElement("button");edit.className="iconbtn";edit.innerHTML=icon("edit");edit.title="编辑动作";edit.setAttribute("aria-label","编辑动作 "+a.name);edit.onclick=()=>openAction(a.id);
+        const share=document.createElement("button");share.className="iconbtn";share.innerHTML=icon("share");share.title="生成分享码";share.setAttribute("aria-label","分享动作 "+a.name);share.onclick=()=>shareAction(a);
+        row.append(b,edit,share);g.append(row);}
       if(!project.actions.length){const msg=document.createElement("p");msg.className="hint";msg.textContent="新建动作后，即可在多个积木中调用。";g.append(msg);}
       const b=document.createElement("button");b.className="fullbtn";b.innerHTML=icon("plus")+"新建动作";b.onclick=()=>openAction(null);el.append(b);
+      const imp=document.createElement("button");imp.className="fullbtn";imp.innerHTML=icon("import")+"导入动作";imp.onclick=importAction;el.append(imp);
     }
   }
   function showSelection(t, name){return '<div class="selected-type">'+badge(t)+'<div><h3>'+TYPES[t]+'</h3><small>'+esc(name)+'</small></div></div>';}

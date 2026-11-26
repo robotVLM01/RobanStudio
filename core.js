@@ -203,6 +203,11 @@
     }
   }
 
+  function validateAction(action) {
+    requireValue(record(action) && nonemptyString(action.name), "动作名称不能为空");
+    checkTracks(action.tracks, "动作「" + action.name + "」");
+  }
+
   // All user names go in one-line comments. Identifiers are generated locally,
   // and all operands in executable Python are validated numbers.
   function commentText(name) {
@@ -318,5 +323,5 @@
     return {code: lines.join("\n"), canvases: compiled.map(c => ({id: c.canvas.id, ordered: c.ordered, detached: c.detached}))};
   }
 
-  window.RobanCore = Object.freeze({validateProject, compile, limits, jointName});
+  window.RobanCore = Object.freeze({validateProject, compile, validateAction, limits, jointName});
 })();
