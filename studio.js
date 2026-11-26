@@ -261,20 +261,86 @@
     scrollCode=true;persist();render();graph.fit();
     toast("已新建画布「"+c.name+"」");
   }
+  function switchCanvas(id){
+    const c=project.canvases.find(x=>x.id===id);
+    if(!c || c.id===activeCanvasId)return;
+    activeCanvasId=c.id;
+    selected=c.nodes.find(n=>n.type==="move_joint")?.id||c.nodes.find(n=>n.type==="start").id;
+    scrollCode=true;render();graph.fit();
+  }
+  function renameCanvas(c){
+    const wrap=document.querySelector('#canvas-tabs .canvas-tab-wrap[data-id="'+c.id+'"]');
+    if(!wrap)return;
+    const nameBtn=wrap.querySelector(".canvas-tab-name");
+    if(!nameBtn)return;
+    const input=document.createElement("input");
+    input.type="text";
+    input.className="canvas-rename";
+    input.value=c.name;
+    input.maxLength=40;
+    input.setAttribute("aria-label","画布名称");
+    nameBtn.replaceWith(input);
+    input.focus();input.select();
+    let done=false;
+    const finish=save=>{
+      if(done)return;done=true;
+      if(save){
+        const v=input.value.trim();
+        if(v && v!==c.name)change(p=>{const cc=p.canvases.find(x=>x.id===c.id);if(cc)cc.name=v;});
+        else render();
+      }else render();
+    };
+    input.onblur=()=>finish(true);
+    input.onkeydown=e=>{
+      if(e.key==="Enter"){e.preventDefault();input.blur();}
+      else if(e.key==="Escape"){finish(false);}
+    };
+  }
+  function removeCanvas(id){
+    if(project.canvases.length<=1){toast("至少保留一个画布",true);return;}
+    const idx=project.canvases.findIndex(c=>c.id===id);
+    if(idx<0)return;
+    const target=project.canvases[idx];
+    const isActive=target.id===activeCanvasId;
+    const remaining=project.canvases.filter(c=>c.id!==id);
+    const nextActive=isActive?remaining[Math.max(0,idx-1)]:null;
+    change(p=>{p.canvases=p.canvases.filter(c=>c.id!==id);});
+    if(nextActive){
+      activeCanvasId=nextActive.id;
+      selected=nextActive.nodes.find(n=>n.type==="move_joint")?.id||nextActive.nodes.find(n=>n.type==="start").id;
+      scrollCode=true;render();graph.fit();
+    }else render();
+    toast("已删除画布「"+target.name+"」");
+  }
   function renderCanvasTabs(){
     const el=$("canvas-tabs");if(!el)return;
     el.replaceChildren();
     el.setAttribute("role","tablist");
+    el.setAttribute("aria-label","画布列表");
     project.canvases.forEach(c=>{
-      const b=document.createElement("button");
-      b.type="button";
-      b.className="canvas-tab"+(c.id===activeCanvasId?" active":"");
-      b.setAttribute("role","tab");
-      b.setAttribute("aria-selected",String(c.id===activeCanvasId));
-      b.textContent=c.name;
-      b.title="切换到 "+c.name;
-      b.onclick=()=>{ if(c.id===activeCanvasId)return; activeCanvasId=c.id; selected=c.nodes.find(n=>n.type==="move_joint")?.id||c.nodes.find(n=>n.type==="start").id; scrollCode=true; render(); graph.fit(); };
-      el.append(b);
+      const wrap=document.createElement("div");
+      wrap.className="canvas-tab-wrap"+(c.id===activeCanvasId?" active":"");
+      wrap.dataset.id=c.id;
+      const name=document.createElement("button");
+      name.type="button";
+      name.className="canvas-tab-name";
+      name.textContent=c.name;
+      name.setAttribute("aria-pressed",String(c.id===activeCanvasId));
+      name.title="点击切换 · 双击重命名";
+      name.onclick=()=>switchCanvas(c.id);
+      name.ondblclick=()=>renameCanvas(c);
+      wrap.append(name);
+      if(project.canvases.length>1){
+        const del=document.createElement("button");
+        del.type="button";
+        del.className="canvas-tab-del";
+        del.textContent="×";
+        del.title="删除画布";
+        del.setAttribute("aria-label","删除画布 "+c.name);
+        del.onclick=e=>{e.stopPropagation();removeCanvas(c.id);};
+        wrap.append(del);
+      }
+      el.append(wrap);
     });
     const add=document.createElement("button");
     add.type="button";
