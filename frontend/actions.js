@@ -66,12 +66,12 @@
     let joint = Object.keys(draft.tracks)[0] || "";
     let index = 0;
     let showHandles = false;
-    let attempted = false;
+    let attempted = !!options.imported;
     const dialog = element("dialog", "ra-dialog");
     activeDialog = dialog;
     const titleId = "ra-dialog-title";
     dialog.setAttribute("aria-labelledby", titleId);
-    const heading = element("h2", "", original ? "编辑封装动作" : "创建封装动作");
+    const heading = element("h2", "", options.imported ? "导入动作" : original ? "编辑封装动作" : "创建封装动作");
     heading.id = titleId;
     const header = element("header", "ra-header");
     const back = button("关闭", "ra-quiet", () => dialog.close());
@@ -94,12 +94,8 @@
       attempted = true;
       const issue = validate();
       if (issue) {
-        if (issue.id) {
-          joint = issue.id;
-          index = issue.index || 0;
-          render();
-        }
-        updateError();
+        selectIssue(issue);
+        render();
         if (!draft.name.trim()) name.focus();
         return;
       }
@@ -137,7 +133,14 @@
         for (let i = 0; i < frames.length; i++) {
           const issue = frameProblem(frames[i], previousTime, id);
           if (issue) return { message: jointName(id) + " · 第 " + (i + 1) + " 帧：" + issue, id, index: i };
-          previousTime = frames[i][0][0];
+          const time = frames[i][0][0];
+          const right = i ? frames[i - 1][2][0] : 0;
+          if (time > 0 && !window.RobanCore.timeIncreases(time - Math.max(previousTime, 0), right, frames[i][1][0])) {
+            const hint = i ? "请检查上一帧的右时间偏移和本帧的左时间偏移。" : "请检查本帧的左时间偏移。";
+            return { message: jointName(id) + " · 第 " + (i + 1) + " 帧之前的曲线时间倒退。" + hint,
+              id, index: i, handles: true };
+          }
+          previousTime = time;
         }
       }
       return null;
@@ -145,6 +148,13 @@
 
     function updateError() {
       alert.textContent = attempted ? (validate()?.message || "") : "";
+    }
+
+    function selectIssue(issue) {
+      if (!issue?.id) return;
+      joint = issue.id;
+      index = issue.index || 0;
+      if (issue.handles) showHandles = true;
     }
 
     function addJoint(id) {
@@ -308,6 +318,7 @@
     function render() {
       renderTracks(); renderEditor(); updateError();
     }
+    if (options.imported) selectIssue(validate());
     render();
     dialog.showModal();
     if (!original) name.focus();

@@ -9,9 +9,14 @@
   <link rel="stylesheet" href="studio.css">
   <link rel="stylesheet" href="graph.css">
   <link rel="stylesheet" href="actions.css">
+  <link rel="stylesheet" href="robot-panel.css">
+  <link rel="stylesheet" href="modules.css">
   <script defer src="core.js"></script>
   <script defer src="graph.js"></script>
   <script defer src="actions.js"></script>
+  <script defer src="presets.js"></script>
+  <script defer src="robot-panel.js"></script>
+  <script defer src="modules.js"></script>
   <script defer src="studio.js"></script>
 </head>
 <body>
@@ -25,11 +30,12 @@
     <button id="export-python" class="export"><i data-icon="download"></i>导出 Python</button>
   </nav>
   <input id="project-file" type="file" accept=".json,application/json" hidden>
+  <input id="action-file" type="file" accept=".json,application/json" hidden>
 </header>
 <main class="workspace">
   <aside class="toolbox" aria-label="编程工具箱">
     <div class="toolbox-title"><i data-icon="blocks"></i><h2>工具箱</h2></div>
-    <div class="side-tabs"><button id="tab-blocks" class="active" aria-pressed="true">程序块</button><button id="tab-actions" aria-pressed="false">动作库</button></div>
+    <div class="side-tabs"><button id="tab-blocks" class="active" aria-pressed="true">程序块</button><button id="tab-actions" aria-pressed="false">动作库</button><button id="tab-modules" aria-pressed="false">模块库</button></div>
     <div id="shelf" class="shelf"></div>
     <div class="controller"><div class="board-icon"><i data-icon="cpu"></i></div><div><strong>经典 Roban</strong><small>BodyHub · 22 个关节</small></div></div>
   </aside>
@@ -37,6 +43,12 @@
     <section class="canvas-area">
       <div class="section-bar"><div class="section-heading"><i data-icon="workflow"></i><h1>程序画布</h1><span id="block-count" class="count"></span></div>
         <div class="history"><button id="undo" class="iconbtn" aria-label="撤销" title="撤销 (Ctrl+Z)"><i data-icon="undo"></i></button><button id="redo" class="iconbtn" aria-label="重做" title="重做 (Ctrl+Shift+Z)"><i data-icon="redo"></i></button></div></div>
+      <div class="robot-bar" role="group" aria-label="机器人运行">
+        <button type="button" id="robot-settings" aria-haspopup="dialog" title="机器人连接设置"><i data-icon="cpu"></i><span>机器人</span></button>
+        <div class="robot-info" role="status"><strong id="robot-state">离线编辑</strong><span id="robot-detail"></span></div>
+        <button type="button" id="robot-run" disabled>▶ 运行</button>
+        <button type="button" id="robot-stop" disabled>■ 停止</button>
+      </div>
       <div class="canvas-wrap"><div id="canvas" aria-label="积木画布"></div>
         <div class="canvas-tools"><button id="zoom-out" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button><button id="zoom-level" title="恢复原始缩放">100%</button><button id="zoom-in" title="放大" aria-label="放大"><i data-icon="plus"></i></button><span></span><button id="fit" title="适应画布" aria-label="适应画布"><i data-icon="fit"></i></button></div>
       </div>
@@ -48,12 +60,36 @@
       <div id="sequence-pane" class="sequence-pane" hidden></div>
     </section>
   </section>
-  <aside class="inspector" aria-label="积木属性">
-    <div class="section-bar inspector-title"><div class="section-heading"><i data-icon="sliders"></i><h2>积木属性</h2></div></div>
+  <aside id="inspector" class="inspector" aria-labelledby="inspector-heading">
+    <div class="section-bar inspector-title">
+      <div class="section-heading"><i data-icon="sliders"></i><h2 id="inspector-heading" tabindex="-1">积木属性</h2></div>
+      <button type="button" id="back-to-properties" aria-label="返回积木属性" hidden>返回属性</button>
+    </div>
     <div id="fields" class="fields"></div>
+    <div id="module-chat" hidden></div>
   </aside>
 </main>
 <footer class="statusbar"><span><i id="save-dot"></i><span id="save-status">本地工作区</span></span><span id="program-status"></span></footer>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<dialog id="robot-dialog" aria-labelledby="robot-dialog-title">
+  <div class="robot-dialog-head"><h2 id="robot-dialog-title">机器人连接</h2><button id="robot-close" type="button" aria-label="关闭连接设置">关闭</button></div>
+  <form id="robot-form">
+    <label>机器人地址<input id="robot-host" type="text" required spellcheck="false" autocomplete="off" placeholder="IP 地址或主机名"></label>
+    <div class="robot-field-pair">
+      <label>SSH 用户<input id="robot-user" type="text" required spellcheck="false" autocomplete="off" placeholder="机器人上的用户名"></label>
+      <label>端口<input id="robot-port" type="number" required min="1" max="65535" step="1" value="22"></label>
+    </div>
+    <p class="robot-note">使用本机的 SSH 密钥或 SSH agent 登录。首次连接时，请先在终端核对并接受机器人的主机指纹。</p>
+    <p id="robot-connection-status" role="status"></p>
+    <details id="robot-log" hidden><summary>机器人输出</summary><pre id="robot-log-lines"></pre></details>
+    <button id="robot-connect" type="submit">连接机器人</button>
+  </form>
+  <div id="robot-service-help" hidden>
+    <p>在 RobanStudio 目录中启动本机服务，然后从服务页面连接机器人。</p>
+    <code>python3 backend/server.py</code>
+    <a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">打开本机工作台 ↗</a>
+    <p class="robot-note">使用“保存工程”和“打开”可以把当前工程带到服务页面。</p>
+  </div>
+</dialog>
 <noscript>请启用 JavaScript 以使用 RobanStudio。</noscript>
 </body></html>

@@ -1,0 +1,45 @@
+.robot-bar {
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px;
+  border-bottom: 1px solid var(--line); background: #f6faf7; min-height: 42px;
+}
+.robot-bar button, #robot-connect, #robot-close {
+  border: 1px solid #ccd9d1; border-radius: 6px; background: #fff;
+  font-size: 13px; padding: 5px 9px; white-space: nowrap;
+}
+.robot-bar button:hover:enabled, #robot-close:hover { border-color: #74a797; }
+#robot-settings svg { width: 15px; height: 15px; }
+#robot-run, #robot-connect { background: #1c6b59; border-color: #1c6b59; color: #fff; }
+#robot-stop:enabled { color: #943d30; border-color: #b87d71; }
+.robot-info { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
+#robot-state { white-space: nowrap; color: #355f51; }
+#robot-state[data-state="failed"], #robot-state[data-state="unknown"] { color: #974237; }
+#robot-detail { color: #536a60; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rg-card.rg-executing { outline: 3px solid #ad5b07; outline-offset: 2px; }
+.rg-card.rg-executing::after {
+  content: "执行中"; position: absolute; bottom: calc(100% + 3px); left: 9px;
+  padding: 2px 6px; border-radius: 3px; background: #874405; color: #fff;
+  font-size: 11px; font-weight: 600; white-space: nowrap; pointer-events: none;
+}
+#robot-dialog {
+  width: min(420px, calc(100vw - 28px)); max-height: 88dvh; overflow-y: auto; padding: 20px;
+  border: 1px solid #c2d3c9; border-radius: 12px; color: var(--ink); box-shadow: 0 15px 55px #162e2d33;
+}
+#robot-dialog::backdrop { background: #162e2d4a; }
+.robot-dialog-head, .robot-field-pair { display: flex; gap: 12px; align-items: center; }
+.robot-dialog-head { justify-content: space-between; margin-bottom: 14px; }
+#robot-form label { display: grid; gap: 5px; margin-bottom: 12px; font-size: 14px; min-width: 0; }
+#robot-form input { width: 100%; border: 1px solid #c9d8ce; padding: 8px 9px; border-radius: 5px; color: inherit; }
+.robot-field-pair label:first-child { flex: 1; }
+.robot-field-pair label:last-child { width: 90px; }
+#robot-dialog .robot-note { color: var(--sub); line-height: 1.6; font-size: 13px; }
+#robot-connection-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 12px 0; }
+#robot-log { margin: 12px 0; font-size: 13px; }
+#robot-log-lines { max-height: 11em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+#robot-service-help { display: grid; gap: 12px; line-height: 1.6; }
+#robot-service-help code { background: #eef3ee; padding: 8px 10px; border-radius: 5px; }
+#robot-service-help a { color: #16684f; }
+@media (max-width: 960px) {
+  .robot-bar { padding: 6px 8px; gap: 5px; flex-wrap: wrap; }
+  .robot-info { flex-direction: column; gap: 0; }
+  #robot-detail { max-width: 100%; }
+}

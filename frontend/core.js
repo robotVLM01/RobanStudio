@@ -14,8 +14,11 @@
   ));
 
   const jointNames = new Map([
-    [13, "左肩俯仰"], [14, "左肩侧摆"], [15, "左肘"],
-    [16, "右肩俯仰"], [17, "右肩侧摆"], [18, "右肘"],
+    // The recorder and the walking controller disagree on arm sides.
+    // Keep these labels tied to the on-wire servo ID.
+    [13, "肩俯仰（13 号）"], [14, "肩侧摆（14 号）"], [15, "肘部（15 号）"],
+    [16, "肩俯仰（16 号）"], [17, "肩侧摆（17 号）"], [18, "肘部（18 号）"],
+    [19, "右手爪"], [20, "左手爪"],
     [21, "头部转向"], [22, "头部俯仰"],
   ]);
 
@@ -65,7 +68,7 @@
       label + "的 " + id + " 号目标角必须在 " + minimum + "° 至 " + maximum + "° 之间");
   }
 
-  function checkTracks(tracks, label) {
+  function validateTrackStructure(tracks, label = "动作文件") {
     requireValue(record(tracks) && Object.keys(tracks).length > 0,
       label + "至少需要一条舵机轨迹");
     for (const [key, frames] of Object.entries(tracks)) {
@@ -74,12 +77,21 @@
         label + "的轨迹键必须是舵机编号 1 至 22");
       requireValue(Array.isArray(frames) && frames.length > 0,
         label + "的 " + key + " 号轨迹至少需要一个关键点");
-      let previous;
-      let previousRight = 0;
       for (const frame of frames) {
         requireValue(Array.isArray(frame) && frame.length === 3 && frame.every(
           pair => Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite)
         ), label + "的关键点必须包含目标、左控制点和右控制点三对数值");
+      }
+    }
+  }
+
+  function checkTracks(tracks, label) {
+    validateTrackStructure(tracks, label);
+    for (const [key, frames] of Object.entries(tracks)) {
+      const id = Number(key);
+      let previous;
+      let previousRight = 0;
+      for (const frame of frames) {
         const [time, degree] = frame[0];
         checkMotionTime(time, true, label + "的关键点时间");
         requireValue(previous === undefined || time > previous,
@@ -97,7 +109,7 @@
     }
   }
 
-  function checkParams(node, actionIds) {
+  function checkParams(node, actionIds, moduleIds) {
     const p = node.params;
     const label = "积木「" + node.id + "」";
     requireValue(record(p), label + "缺少参数对象");
@@ -126,32 +138,24 @@
       case "call_action":
         requireValue(actionIds.has(p.action_id), label + "引用的动作不存在");
         break;
+      case "call_module":
+        requireValue(moduleIds, "程序模块内部不能再调用程序模块");
+        requireValue(moduleIds.has(p.module_id), label + "引用的程序模块不存在");
+        break;
       default:
         throw new Error(label + "类型无法识别");
     }
   }
 
-  function inspectGraph(project) {
-    requireValue(record(project) && project.version === 1, "需要版本为 1 的 RobanStudio 工程");
-    requireValue(project.name === undefined || typeof project.name === "string", "工程名称必须是文本");
-    requireValue(Array.isArray(project.nodes) && Array.isArray(project.edges), "工程需要节点和连线列表");
-    const actions = project.actions === undefined ? [] : project.actions;
-    requireValue(Array.isArray(actions), "动作库必须是列表");
-    const actionIds = new Set();
-    for (const action of actions) {
-      requireValue(record(action) && nonemptyString(action.id) && nonemptyString(action.name),
-        "每个动作都需要有效的 ID 和名称");
-      requireValue(!actionIds.has(action.id), "动作 ID 重复：" + action.id);
-      checkTracks(action.tracks, "动作「" + action.name + "」");
-      actionIds.add(action.id);
-    }
+  function inspectChain(graph, actionIds, moduleIds) {
+    requireValue(Array.isArray(graph.nodes) && Array.isArray(graph.edges), "需要节点和连线列表");
     const nodes = new Map();
     let start;
-    for (const node of project.nodes) {
+    for (const node of graph.nodes) {
       requireValue(record(node) && nonemptyString(node.id), "每块积木都需要文本 ID");
       requireValue(!nodes.has(node.id), "积木 ID 重复：" + node.id);
       requireValue(Number.isFinite(node.x) && Number.isFinite(node.y), "积木「" + node.id + "」缺少有效坐标");
-      checkParams(node, actionIds);
+      checkParams(node, actionIds, moduleIds);
       nodes.set(node.id, node);
       if (node.type === "start") {
         requireValue(!start, "一个工程只允许一个开始块");
@@ -161,7 +165,7 @@
     requireValue(start, "工程缺少开始块");
     const next = new Map();
     const incoming = new Set();
-    for (const edge of project.edges) {
+    for (const edge of graph.edges) {
       requireValue(record(edge) && nodes.has(edge.from) && nodes.has(edge.to), "连线指向了不存在的积木");
       requireValue(edge.to !== start.id, "开始块不能有输入连线");
       requireValue(!next.has(edge.from), "积木「" + edge.from + "」有多条输出连线");
@@ -179,15 +183,54 @@
     }
     const ordered = [];
     follow(start.id, ordered);
-    const detached = project.nodes.filter(node => !visited.has(node.id));
+    const detached = graph.nodes.filter(node => !visited.has(node.id));
     for (const node of detached) {
       if (!incoming.has(node.id)) follow(node.id);
     }
     if (visited.size !== nodes.size) {
-      const cyclic = project.nodes.find(node => !visited.has(node.id));
+      const cyclic = graph.nodes.find(node => !visited.has(node.id));
       throw new Error("积木「" + cyclic.id + "」位于循环连线中");
     }
     return {ordered, detached};
+  }
+
+  function inspectModule(module, actionIds) {
+    requireValue(record(module) && nonemptyString(module.id) && nonemptyString(module.name),
+      "每个程序模块都需要有效的 ID 和名称");
+    requireValue(module.description === undefined || typeof module.description === "string",
+      "程序模块的描述必须是文本");
+    const sequence = inspectChain(module, actionIds);
+    requireValue(!sequence.detached.length, "程序模块「" + module.name + "」内有未连接的积木");
+    requireValue(sequence.ordered.length > 1, "程序模块「" + module.name + "」至少需要一个执行积木");
+    return sequence;
+  }
+
+  function validateModule(module, actions = []) {
+    return inspectModule(module, new Set(actions.map(action => action.id)));
+  }
+
+  function inspectGraph(project) {
+    requireValue(record(project) && project.version === 1, "需要版本为 1 的 RobanStudio 工程");
+    requireValue(project.name === undefined || typeof project.name === "string", "工程名称必须是文本");
+    const actions = project.actions === undefined ? [] : project.actions;
+    requireValue(Array.isArray(actions), "动作库必须是列表");
+    const actionIds = new Set();
+    for (const action of actions) {
+      requireValue(record(action) && nonemptyString(action.id) && nonemptyString(action.name),
+        "每个动作都需要有效的 ID 和名称");
+      requireValue(!actionIds.has(action.id), "动作 ID 重复：" + action.id);
+      checkTracks(action.tracks, "动作「" + action.name + "」");
+      actionIds.add(action.id);
+    }
+    const modules = project.modules === undefined ? [] : project.modules;
+    requireValue(Array.isArray(modules), "程序模块库必须是列表");
+    const moduleChains = new Map();
+    for (const module of modules) {
+      const chain = inspectModule(module, actionIds);
+      requireValue(!moduleChains.has(module.id), "程序模块 ID 重复：" + module.id);
+      moduleChains.set(module.id, chain.ordered.slice(1));
+    }
+    return {...inspectChain(project, actionIds, moduleChains), moduleChains};
   }
 
   function validateProject(project) {
@@ -215,15 +258,37 @@
     return rows.join("\n");
   }
 
-  function compile(project) {
-    const {ordered, detached} = inspectGraph(project);
-    const usesMotion = ordered.some(n => ["move_joint", "pose", "call_action"].includes(n.type));
+  function compile(project, {reportProgress = false} = {}) {
+    const {ordered, detached, moduleChains} = inspectGraph(project);
+    const usedModuleIds = new Set(ordered.filter(n => n.type === "call_module").map(n => n.params.module_id));
+    const executable = ordered.concat(Array.from(usedModuleIds, id => moduleChains.get(id)).flat());
+    const usesMotion = executable.some(n => ["move_joint", "pose", "call_action"].includes(n.type));
     const lines = ["#!/usr/bin/env python", "# -*- coding: utf-8 -*-", "# RobanStudio · 经典 Roban / ROS 1 BodyHub"];
     if (project.name) lines.push("# 工程：" + commentText(project.name));
     lines.push("", "import rospy");
+    if (reportProgress) {
+      lines.push("import signal", "import sys", "", "", "def report_node(index):",
+        "    sys.stdout.write('@@ROBAN {\"event\":\"node\",\"index\":%d}\\n' % index)",
+        "    sys.stdout.flush()");
+    }
     if (usesMotion) {
-      lines.push("import math", "from lejufunc.bezier import send_custom_bezier",
-        "from motion.motionControl import GetJointAngle, ResetBodyhub, SetBodyhubTo_setStatus",
+      if (reportProgress) lines.push("from contextlib import contextmanager");
+      lines.push("import math", "from motion.bezierPlan import BezierPlan, toKeyFrames",
+        "from motion.motionControl import (GetJointAngle, ResetBodyhub, SendJointCommand,",
+        "                                  SetBodyhubTo_setStatus, WaitTrajectoryExecute)",
+        "", "", "JOINT_LIMITS = [");
+      for (let i = 0; i < ranges.length; i += 6) {
+        lines.push("    " + ranges.slice(i, i + 6).map(pair => "(" + pair.join(", ") + ")").join(", ") + ",");
+      }
+      lines.push("]", "", "", "def joint_samples(servo, frames):",
+        "    low, high = JOINT_LIMITS[servo - 1]",
+        "    plan = BezierPlan(10.0, toKeyFrames(frames), minData=low, maxData=high)",
+        "    while plan.planing():",
+        "        # 下一段从本段限速后的末点继续规划。",
+        "        for point in plan.getTrajectory(plan.getTrajLen() - 1):",
+        "            yield point.y",
+        "    for point in plan.getTrajectory(plan.getTrajLen()):",
+        "        yield point.y",
         "", "", "def play_tracks(tracks):",
         "    if rospy.is_shutdown():",
         "        raise rospy.ROSInterruptException('ROS shutdown')",
@@ -239,16 +304,53 @@
         "                raise ValueError('Invalid BodyHub angle for joint %d' % servo)",
         "            origin = [[0, angle], [0, 0], [0, 0]]",
         "            prepared[servo] = [origin] + tracks[servo]",
-        "    # 等待由 SDK 完成，返回时该段已结束。",
-        "    send_custom_bezier(prepared, need_first_frame=False)");
+        "    ids = sorted(prepared)",
+        "    samples = [joint_samples(servo, prepared[servo]) for servo in ids]",
+        "    positions = [None] * len(ids)",
+        "    # 每个刻度同步下发一次；短轨迹停在最后一个实际规划角。",
+        "    while True:",
+        "        if rospy.is_shutdown():",
+        "            raise rospy.ROSInterruptException('ROS shutdown')",
+        "        tick = [next(stream, None) for stream in samples]",
+        "        if all(angle is None for angle in tick):",
+        "            break",
+        "        for index, angle in enumerate(tick):",
+        "            if angle is not None:",
+        "                positions[index] = angle",
+        "        SendJointCommand(2, ids, list(positions))",
+        "        WaitTrajectoryExecute()",
+        "    WaitTrajectoryExecute(True)");
+      if (reportProgress) {
+        lines.push("", "", "@contextmanager", "def motion_control():",
+          "    stopped = [False]",
+          "    def defer_stop(signum, frame):",
+          "        stopped[0] = True",
+          "    # Finish the ownership transition even if Stop arrives during a ROS service call.",
+          "    signal.signal(signal.SIGINT, defer_stop)",
+          "    if SetBodyhubTo_setStatus(2) is not True:",
+          "        raise RuntimeError('BodyHub is not ready for control ID 2')",
+          "    try:",
+          "        signal.signal(signal.SIGINT, signal.default_int_handler)",
+          "        if stopped[0]:",
+          "            raise KeyboardInterrupt",
+          "        yield",
+          "    except KeyboardInterrupt:",
+          "        stopped[0] = True",
+          "    finally:",
+          "        signal.signal(signal.SIGINT, defer_stop)",
+          "        if ResetBodyhub() is not True:",
+          "            raise RuntimeError('Could not confirm BodyHub reset')",
+          "    if stopped[0]:",
+          "        sys.exit(130)");
+      }
     }
-    if (ordered.some(n => n.type === "move_joint" || n.type === "pose")) {
+    if (executable.some(n => n.type === "move_joint" || n.type === "pose")) {
       lines.push("", "", "def move_to(targets, duration_ms):",
         "    tracks = {servo: [[[duration_ms, angle], [0, 0], [0, 0]]]",
         "              for servo, angle in targets.items()}",
         "    play_tracks(tracks)");
     }
-    const used = new Set(ordered.filter(n => n.type === "call_action").map(n => n.params.action_id));
+    const used = new Set(executable.filter(n => n.type === "call_action").map(n => n.params.action_id));
     const functions = new Map();
     for (const action of project.actions || []) {
       if (!used.has(action.id)) continue;
@@ -258,16 +360,14 @@
         "    play_tracks(" + encodeTracks(action.tracks, 4) + ")");
     }
 
-    lines.push("", "", "def main():", "    rospy.init_node('roban_studio', anonymous=True)");
-    if (usesMotion) {
-      lines.push("    if SetBodyhubTo_setStatus(2) is not True:",
-        "        raise RuntimeError('BodyHub is not ready for control ID 2')",
-        "    try:");
-    }
-    const indent = usesMotion ? "        " : "    ";
-    for (const node of ordered) {
+    const moduleFunctions = new Map();
+    function writeBlock(node, indent) {
       const p = node.params;
-      if (node.type === "start") continue;
+      if (node.type === "call_module") {
+        const fn = moduleFunctions.get(p.module_id);
+        lines.push(indent + fn.symbol + "()  # " + fn.name);
+        return;
+      }
       if (node.type === "call_action") {
         const action = functions.get(p.action_id);
         lines.push(indent + action.symbol + "()  # " + action.name);
@@ -279,10 +379,42 @@
         lines.push(indent + "move_to({" + pairs.join(", ") + "}, " + p.duration_ms + ")");
       }
     }
-    if (usesMotion) lines.push("    finally:", "        ResetBodyhub()");
-    lines.push("", "", "if __name__ == '__main__':", "    main()", "");
+
+    for (const module of project.modules || []) {
+      if (!usedModuleIds.has(module.id)) continue;
+      const symbol = "module_" + (moduleFunctions.size + 1);
+      const name = commentText(module.name);
+      moduleFunctions.set(module.id, {symbol, name});
+      lines.push("", "", "def " + symbol + "():", "    # " + name);
+      for (const node of moduleChains.get(module.id)) writeBlock(node, "    ");
+    }
+
+    lines.push("", "", "def main():", reportProgress
+      ? "    rospy.init_node('roban_studio', anonymous=True, disable_signals=True)"
+      : "    rospy.init_node('roban_studio', anonymous=True)");
+    if (usesMotion) {
+      if (reportProgress) lines.push("    with motion_control():");
+      else lines.push("    if SetBodyhubTo_setStatus(2) is not True:",
+        "        raise RuntimeError('BodyHub is not ready for control ID 2')",
+        "    try:");
+    }
+    const indent = usesMotion ? "        " : "    ";
+    let step = 0;
+    for (const node of ordered) {
+      if (node.type === "start") continue;
+      if (reportProgress) lines.push(indent + "report_node(" + step++ + ")");
+      writeBlock(node, indent);
+    }
+    if (usesMotion && !reportProgress) lines.push("    finally:", "        ResetBodyhub()");
+    lines.push("", "", "if __name__ == '__main__':");
+    if (reportProgress) lines.push("    signal.signal(signal.SIGINT, signal.default_int_handler)",
+      "    try:", "        main()", "    except KeyboardInterrupt:", usesMotion
+        ? "        raise RuntimeError('Interrupted before BodyHub state could be confirmed')"
+        : "        sys.exit(130)");
+    else lines.push("    main()");
+    lines.push("");
     return {code: lines.join("\n"), ordered, detached};
   }
 
-  window.RobanCore = Object.freeze({validateProject, compile, limits, jointName});
+  window.RobanCore = Object.freeze({validateProject, validateModule, validateTrackStructure, timeIncreases, compile, limits, jointName});
 })();
