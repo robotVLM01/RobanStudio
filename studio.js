@@ -24,46 +24,54 @@
   const badge = t => '<span class="studio-type t-'+t+'">'+icon(t)+'</span>';
   const copy = x => JSON.parse(JSON.stringify(x));
   const uid = prefix => prefix + "_" + (globalThis.crypto?.randomUUID?.() || (Date.now().toString(36) + Math.random().toString(36).slice(2)));
-  const blank = name => ({version:1,name,nodes:[{id:"s1",type:"start",x:50,y:115,params:{}}],edges:[],actions:[]});
+  const blank = name => ({version:2,name,canvases:[{id:"c1",name:"画布 1",nodes:[{id:"s1",type:"start",x:50,y:115,params:{}}],edges:[]}],actions:[]});
   function example() {
     const p=blank("头部动作演示");
-    p.nodes.push({id:"m1",type:"move_joint",x:246,y:115,params:{joint_id:22,target_deg:12.9,duration_ms:1000}},
+    const c=p.canvases[0];
+    c.nodes.push({id:"m1",type:"move_joint",x:246,y:115,params:{joint_id:22,target_deg:12.9,duration_ms:1000}},
       {id:"w1",type:"wait",x:442,y:115,params:{duration_ms:500}},
       {id:"a1",type:"call_action",x:638,y:115,params:{action_id:"center_head"}});
-    p.edges=[{from:"s1",to:"m1"},{from:"m1",to:"w1"},{from:"w1",to:"a1"}];
+    c.edges=[{from:"s1",to:"m1"},{from:"m1",to:"w1"},{from:"w1",to:"a1"}];
     p.actions=[{id:"center_head",name:"头部回正",tracks:{"22":[[[800,0],[0,0],[0,0]]]}}];
     return p;
   }
   const storageKey="robanstudio.project.v1";
   function normalize(p) {
+    if(p && p.version===1){
+      p={version:2,name:p.name,canvases:[{id:"c1",name:"画布 1",nodes:p.nodes||[],edges:p.edges||[]}],actions:p.actions||[]};
+    }
     core.validateProject(p);
-    return {...p,name:p.name?.trim()||"未命名工程", actions:p.actions||[]};
+    return {...p,name:p.name?.trim()||"未命名工程", actions:p.actions||[], canvases:p.canvases.map(c=>({...c,name:c.name?.trim()||"画布"}))};
   }
   let project=example(), loadIssue="";
   try { const data=localStorage.getItem(storageKey); if(data)project=normalize(JSON.parse(data)); }
   catch {loadIssue="上次的本地工程未能读取，已打开示例。";}
-  let selected=project.nodes.find(n=>n.type==="move_joint")?.id || project.nodes[0].id;
+  let activeCanvasId=project.canvases[0].id;
+  let selected=project.canvases[0].nodes.find(n=>n.type==="move_joint")?.id || project.canvases[0].nodes[0].id;
   let shelfTab="blocks", outputTab="code", result=null, toastTimer, scrollCode=true, draggedAction=null;
   const past=[], future=[];
   const graph=window.RobanGraph.mount($("canvas"),{
-    onSelect(id){ if(node(id)){selected=id; graph.render(project,selected); inspector();} },
-    onMove(id,x,y){change(p=>Object.assign(p.nodes.find(n=>n.id===id),{x,y}),{fields:false});},
+    onSelect(id){ if(node(id)){selected=id; graph.render(graphData(),selected); inspector();} },
+    onMove(id,x,y){change(p=>Object.assign(cur(p).nodes.find(n=>n.id===id),{x,y}),{fields:false});},
     onConnect(from,to){
-      if(project.edges.some(e=>e.from===from&&e.to===to))return;
-      change(p=>{p.edges=p.edges.filter(e=>e.from!==from && e.to!==to);p.edges.push({from,to});});
+      if(canvas().edges.some(e=>e.from===from&&e.to===to))return;
+      change(p=>{const c=cur(p);c.edges=c.edges.filter(e=>e.from!==from && e.to!==to);c.edges.push({from,to});});
     },
-    onDisconnect(from,to){change(p=>{p.edges=p.edges.filter(e=>!(e.from===from&&e.to===to));});},
+    onDisconnect(from,to){change(p=>{const c=cur(p);c.edges=c.edges.filter(e=>!(e.from===from&&e.to===to));});},
     onAdd(type,x,y){add(type,x,y,type==="call_action"?draggedAction:null);},
     onEdit(id){const n=node(id);if(!n)return;selected=id;inspector();if(n.type==="call_action")openAction(n.params.action_id);else $("fields").querySelector("select,input")?.focus();},
     onZoom(percent){$("zoom-level").textContent=Math.round(percent)+"%";}
   });
-  function node(id=selected){return project.nodes.find(n=>n.id===id);}
+  const cur = p => p.canvases.find(c=>c.id===activeCanvasId);
+  function canvas(){ return cur(project) || project.canvases[0]; }
+  function graphData(){ const c=canvas(); return {nodes:c.nodes, edges:c.edges, actions:project.actions}; }
+  function node(id=selected){ return canvas().nodes.find(n=>n.id===id); }
   function toast(message,error=false){clearTimeout(toastTimer);const el=$("toast");el.hidden=false;el.classList.toggle("error",error);el.textContent=message;toastTimer=setTimeout(()=>{el.hidden=true;},3400);}
   function persist(){
     try{localStorage.setItem(storageKey,JSON.stringify(project));$("save-status").textContent="已保存在此浏览器";$("save-dot").classList.remove("error");}
     catch{$("save-status").textContent="浏览器未能保存 · 可另存工程";$("save-dot").classList.add("error");}
   }
-  function saveHistory() {past.push({project,selected});if(past.length>50)past.shift();future.length=0;}
+  function saveHistory() {past.push({project,selected,activeCanvasId});if(past.length>50)past.shift();future.length=0;}
   function change(edit, options={}) {
     const next=copy(project);
     try {edit(next);core.validateProject(next);}catch(e){
@@ -73,17 +81,19 @@
     if(JSON.stringify(next)===JSON.stringify(project))return true;
     saveHistory();project=next;
     if(options.select)selected=options.select;
-    if(!node())selected=project.nodes.find(n=>n.type==="start").id;
+    if(!node())selected=canvas().nodes.find(n=>n.type==="start").id;
     persist();render(options.fields!==false);
     if(options.fit)graph.fit();
     return true;
   }
   function restore(from,to) {
-    if(!from.length)return;to.push({project,selected});({project,selected}=from.pop());
+    if(!from.length)return;to.push({project,selected,activeCanvasId});({project,selected,activeCanvasId}=from.pop());
+    if(!project.canvases.some(c=>c.id===activeCanvasId))activeCanvasId=project.canvases[0].id;
     scrollCode=true;persist();render();graph.fit();
   }
   function replaceProject(next){
-    next=normalize(next);saveHistory();project=next;selected=next.nodes.find(n=>n.type==="move_joint")?.id || next.nodes.find(n=>n.type==="start").id;
+    next=normalize(next);saveHistory();project=next;activeCanvasId=next.canvases[0].id;
+    selected=next.canvases[0].nodes.find(n=>n.type==="move_joint")?.id || next.canvases[0].nodes.find(n=>n.type==="start").id;
     scrollCode=true;persist();render();graph.fit();
   }
   function defaultParams(type,actionId){
@@ -97,28 +107,31 @@
     if(type==="call_action" && !project.actions.length){openAction(null,id=>add(type,x,y,id));return;}
     const params=defaultParams(type,actionId);
     const id=uid("block"), loose=Number.isFinite(x)&&Number.isFinite(y);
-    const anchor=node() || result.ordered[result.ordered.length-1];
+    const cr=result?(result.canvases.find(c=>c.id===activeCanvasId)||result.canvases[0]):null;
+    const anchor=node() || (cr && cr.ordered[cr.ordered.length-1]);
     change(p=>{
+      const c=cur(p);
       const item={id,type,x:loose?x:anchor.x+196,y:loose?y:anchor.y,params};
       if(!loose){
-        const next=new Map(p.edges.map(e=>[e.from,e.to]));
+        const next=new Map(c.edges.map(e=>[e.from,e.to]));
         let after=next.get(anchor.id);
         if(after){
-          p.edges.find(e=>e.from===anchor.id).to=id;
-          p.edges.push({from:id,to:after});
-          for(;after;after=next.get(after)){const other=p.nodes.find(n=>n.id===after);other.x+=196;}
-        }else p.edges.push({from:anchor.id,to:id});
+          c.edges.find(e=>e.from===anchor.id).to=id;
+          c.edges.push({from:id,to:after});
+          for(;after;after=next.get(after)){const other=c.nodes.find(n=>n.id===after);other.x+=196;}
+        }else c.edges.push({from:anchor.id,to:id});
       }
-      p.nodes.push(item);
+      c.nodes.push(item);
     },{select:id,fit:!loose});
     if(loose)toast("已放置积木，连接端口即可加入程序");
   }
   function removeSelected(){
     const item=node();if(!item || item.type==="start")return;
-    const incoming=project.edges.find(e=>e.to===item.id),outgoing=project.edges.find(e=>e.from===item.id);
-    change(p=>{p.nodes=p.nodes.filter(n=>n.id!==item.id);p.edges=p.edges.filter(e=>e.from!==item.id&&e.to!==item.id);
-      if(incoming&&outgoing)p.edges.push({from:incoming.from,to:outgoing.to});
-    },{select:incoming?.from||outgoing?.to||project.nodes.find(n=>n.type==="start").id,fit:true});
+    const c=canvas();
+    const incoming=c.edges.find(e=>e.to===item.id),outgoing=c.edges.find(e=>e.from===item.id);
+    change(p=>{const cc=cur(p);cc.nodes=cc.nodes.filter(n=>n.id!==item.id);cc.edges=cc.edges.filter(e=>e.from!==item.id&&e.to!==item.id);
+      if(incoming&&outgoing)cc.edges.push({from:incoming.from,to:outgoing.to});
+    },{select:incoming?.from||outgoing?.to||c.nodes.find(n=>n.type==="start").id,fit:true});
   }
   function openAction(id,after){
     const action=project.actions.find(a=>a.id===id);
@@ -162,8 +175,8 @@
   }
   function inspector(){
     const el=$("fields"), n=node();if(!n){el.replaceChildren();return;}
-    const p=n.params, set=fn=>change(d=>fn(d.nodes.find(x=>x.id===n.id).params));
-    const setNode=fn=>change(d=>fn(d.nodes.find(x=>x.id===n.id)));
+    const p=n.params, set=fn=>change(d=>fn(cur(d).nodes.find(x=>x.id===n.id).params));
+    const setNode=fn=>change(d=>fn(cur(d).nodes.find(x=>x.id===n.id)));
     let markup=showSelection(n.type,n.name?.trim()||n.id);
     markup+=field("积木名称",'<input id="field-name" type="text" value="'+esc(n.name||"")+'" maxlength="40" placeholder="'+esc(TYPES[n.type])+'" aria-label="积木名称">');
     const duration=(label)=>asNumber("field-duration",label,p.duration_ms,n.type==="wait"?0:10,"ms",n.type==="wait"?1:10)
@@ -226,23 +239,58 @@
       pane.scrollTop=top;
     }
     if(scrollCode && activeCode){const pane=$("code-pane"),main=pane.querySelector("[data-main]");if(main)pane.scrollTop=main.getBoundingClientRect().top-pane.getBoundingClientRect().top+pane.scrollTop-6;scrollCode=false;}
+    const current=result.canvases.find(c=>c.id===activeCanvasId)||result.canvases[0];
     const detail=n=>n.type==="call_action"?(project.actions.find(a=>a.id===n.params.action_id)?.name||"选择动作"):n.type==="move_joint"?core.jointName(n.params.joint_id)+" · "+n.params.target_deg+"°":n.type==="pose"?n.params.targets.length+" 个关节":n.type==="wait"?n.params.duration_ms+" ms":"";
     const row=(n,i,detached)=>'<div class="sequence-row'+(detached?" detached":"")+'"><b class="'+(detached?"dash":"")+'">'+(detached?"—":String(i+1).padStart(2,"0"))+'</b>'+esc(TYPES[n.type])+'<small>'+esc(detail(n))+'</small></div>';
-    let rows=result.ordered.map((n,i)=>row(n,i,false)).join("");
-    if(result.detached.length){rows+='<div class="sequence-detached">'+result.detached.length+' 个积木未接入主程序</div>'+result.detached.map(n=>row(n,0,true)).join("");}
+    let rows=current.ordered.map((n,i)=>row(n,i,false)).join("");
+    if(current.detached.length){rows+='<div class="sequence-detached">'+current.detached.length+' 个积木未接入主程序</div>'+current.detached.map(n=>row(n,0,true)).join("");}
     const seq=$("sequence-pane");seq.innerHTML=rows;
-    $("program-status").textContent=result.detached.length?result.detached.length+" 个积木未接入主程序":"主程序已连接";
+    $("program-status").textContent=current.detached.length?current.detached.length+" 个积木未接入主程序":"主程序已连接";
   }
   function render(fields=true){
-    $("project-name").value=project.name;$("block-count").textContent=project.nodes.length+" 个积木";
+    $("project-name").value=project.name;$("block-count").textContent=canvas().nodes.length+" 个积木";
     $("undo").disabled=!past.length;$("redo").disabled=!future.length;
-    graph.render(project,selected);if(fields){shelf();inspector();}output();
+    renderCanvasTabs();
+    graph.render(graphData(),selected);if(fields){shelf();inspector();}output();
+  }
+  function addCanvas(){
+    let n=1;while(project.canvases.some(c=>c.name==="画布 "+n))n++;
+    const c={id:uid("canvas"),name:"画布 "+n,nodes:[{id:uid("block"),type:"start",x:50,y:115,params:{}}],edges:[]};
+    change(p=>{p.canvases.push(c);});
+    activeCanvasId=c.id;selected=c.nodes[0].id;
+    scrollCode=true;persist();render();graph.fit();
+    toast("已新建画布「"+c.name+"」");
+  }
+  function renderCanvasTabs(){
+    const el=$("canvas-tabs");if(!el)return;
+    el.replaceChildren();
+    el.setAttribute("role","tablist");
+    project.canvases.forEach(c=>{
+      const b=document.createElement("button");
+      b.type="button";
+      b.className="canvas-tab"+(c.id===activeCanvasId?" active":"");
+      b.setAttribute("role","tab");
+      b.setAttribute("aria-selected",String(c.id===activeCanvasId));
+      b.textContent=c.name;
+      b.title="切换到 "+c.name;
+      b.onclick=()=>{ if(c.id===activeCanvasId)return; activeCanvasId=c.id; selected=c.nodes.find(n=>n.type==="move_joint")?.id||c.nodes.find(n=>n.type==="start").id; scrollCode=true; render(); graph.fit(); };
+      el.append(b);
+    });
+    const add=document.createElement("button");
+    add.type="button";
+    add.className="canvas-add";
+    add.setAttribute("aria-label","新建画布");
+    add.title="新建画布";
+    add.innerHTML=icon("plus");
+    add.onclick=addCanvas;
+    el.append(add);
   }
   function download(content,filename,type){const blob=new Blob([content],{type});const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
   const filename = () => project.name.replace(/[<>:"/\\|?*\x00-\x1f]/g,"_").replace(/[. ]+$/,"").slice(0,80)||"roban_program";
   function saveFile(){download(JSON.stringify(project,null,2)+"\n",filename()+".roban.json","application/json");toast("已导出工程 JSON");}
-  function exportPython(){const {code,detached}=core.compile(project);
-    if(detached.length&&!window.confirm("有 "+detached.length+" 个积木未接入主程序。仅导出已连接的部分？"))return;
+  function exportPython(){const {code,canvases}=core.compile(project);
+    const detachedCount=canvases.reduce((s,c)=>s+c.detached.length,0);
+    if(detachedCount&&!window.confirm("有 "+detachedCount+" 个积木未接入主程序。仅导出已连接的部分？"))return;
     download(code,filename()+".py","text/x-python;charset=utf-8");toast("已导出 Python 程序");}
   $("project-name").onchange=e=>{const name=e.target.value.trim()||"未命名工程";change(p=>{p.name=name;});e.target.value=name;};
   $("new-project").onclick=()=>{replaceProject(blank("未命名工程"));$("project-name").focus();$("project-name").select();toast("已新建工程，可用撤销返回");};

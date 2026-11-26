@@ -131,39 +131,26 @@
     }
   }
 
-  function inspectGraph(project) {
-    requireValue(record(project) && project.version === 1, "需要版本为 1 的 RobanStudio 工程");
-    requireValue(project.name === undefined || typeof project.name === "string", "工程名称必须是文本");
-    requireValue(Array.isArray(project.nodes) && Array.isArray(project.edges), "工程需要节点和连线列表");
-    const actions = project.actions === undefined ? [] : project.actions;
-    requireValue(Array.isArray(actions), "动作库必须是列表");
-    const actionIds = new Set();
-    for (const action of actions) {
-      requireValue(record(action) && nonemptyString(action.id) && nonemptyString(action.name),
-        "每个动作都需要有效的 ID 和名称");
-      requireValue(!actionIds.has(action.id), "动作 ID 重复：" + action.id);
-      checkTracks(action.tracks, "动作「" + action.name + "」");
-      actionIds.add(action.id);
-    }
-    const nodes = new Map();
+  function inspectGraph(nodes, edges, actionIds) {
+    const nodesById = new Map();
     let start;
-    for (const node of project.nodes) {
+    for (const node of nodes) {
       requireValue(record(node) && nonemptyString(node.id), "每块积木都需要文本 ID");
-      requireValue(!nodes.has(node.id), "积木 ID 重复：" + node.id);
+      requireValue(!nodesById.has(node.id), "积木 ID 重复：" + node.id);
       requireValue(Number.isFinite(node.x) && Number.isFinite(node.y), "积木「" + node.id + "」缺少有效坐标");
       requireValue(node.name === undefined || typeof node.name === "string", "积木「" + node.id + "」的名称必须是文本");
       checkParams(node, actionIds);
-      nodes.set(node.id, node);
+      nodesById.set(node.id, node);
       if (node.type === "start") {
-        requireValue(!start, "一个工程只允许一个开始块");
+        requireValue(!start, "一个画布只允许一个开始块");
         start = node;
       }
     }
-    requireValue(start, "工程缺少开始块");
+    requireValue(start, "画布缺少开始块");
     const next = new Map();
     const incoming = new Set();
-    for (const edge of project.edges) {
-      requireValue(record(edge) && nodes.has(edge.from) && nodes.has(edge.to), "连线指向了不存在的积木");
+    for (const edge of edges) {
+      requireValue(record(edge) && nodesById.has(edge.from) && nodesById.has(edge.to), "连线指向了不存在的积木");
       requireValue(edge.to !== start.id, "开始块不能有输入连线");
       requireValue(!next.has(edge.from), "积木「" + edge.from + "」有多条输出连线");
       requireValue(!incoming.has(edge.to), "积木「" + edge.to + "」有多条输入连线");
@@ -174,25 +161,46 @@
     function follow(id, collect) {
       while (id !== undefined) {
         visited.add(id);
-        if (collect) collect.push(nodes.get(id));
+        if (collect) collect.push(nodesById.get(id));
         id = next.get(id);
       }
     }
     const ordered = [];
     follow(start.id, ordered);
-    const detached = project.nodes.filter(node => !visited.has(node.id));
+    const detached = nodes.filter(node => !visited.has(node.id));
     for (const node of detached) {
       if (!incoming.has(node.id)) follow(node.id);
     }
-    if (visited.size !== nodes.size) {
-      const cyclic = project.nodes.find(node => !visited.has(node.id));
+    if (visited.size !== nodesById.size) {
+      const cyclic = nodes.find(node => !visited.has(node.id));
       throw new Error("积木「" + cyclic.id + "」位于循环连线中");
     }
     return {ordered, detached};
   }
 
   function validateProject(project) {
-    inspectGraph(project);
+    requireValue(record(project) && project.version === 2, "需要版本为 2 的 RobanStudio 工程");
+    requireValue(project.name === undefined || typeof project.name === "string", "工程名称必须是文本");
+    requireValue(Array.isArray(project.canvases) && project.canvases.length > 0, "工程至少需要一个画布");
+    const actions = project.actions === undefined ? [] : project.actions;
+    requireValue(Array.isArray(actions), "动作库必须是列表");
+    const actionIds = new Set();
+    for (const action of actions) {
+      requireValue(record(action) && nonemptyString(action.id) && nonemptyString(action.name),
+        "每个动作都需要有效的 ID 和名称");
+      requireValue(!actionIds.has(action.id), "动作 ID 重复：" + action.id);
+      checkTracks(action.tracks, "动作「" + action.name + "」");
+      actionIds.add(action.id);
+    }
+    const canvasIds = new Set();
+    for (const canvas of project.canvases) {
+      requireValue(record(canvas) && nonemptyString(canvas.id), "每个画布都需要文本 ID");
+      requireValue(!canvasIds.has(canvas.id), "画布 ID 重复：" + canvas.id);
+      requireValue(typeof canvas.name === "string", "画布名称必须是文本");
+      requireValue(Array.isArray(canvas.nodes) && Array.isArray(canvas.edges), "画布需要节点和连线列表");
+      canvasIds.add(canvas.id);
+      inspectGraph(canvas.nodes, canvas.edges, actionIds);
+    }
   }
 
   // All user names go in one-line comments. Identifiers are generated locally,
@@ -216,9 +224,36 @@
     return rows.join("\n");
   }
 
+  function emitSteps(ordered, indent, functions) {
+    const lines = [];
+    for (const node of ordered) {
+      const p = node.params;
+      if (node.type === "start") continue;
+      const tag = (node.name || "").trim() ? commentText(node.name.trim()) : "";
+      if (node.type === "call_action") {
+        const action = functions.get(p.action_id);
+        lines.push(indent + action.symbol + "()  # " + (tag ? action.name + " · " + tag : action.name));
+      } else if (node.type === "wait") {
+        lines.push(indent + "rospy.sleep(" + p.duration_ms + " / 1000.0)" + (tag ? "  # " + tag : ""));
+      } else {
+        const targets = node.type === "pose" ? p.targets : [p];
+        const pairs = targets.map(target => target.joint_id + ": " + target.target_deg);
+        lines.push(indent + "move_to({" + pairs.join(", ") + "}, " + p.duration_ms + ")" + (tag ? "  # " + tag : ""));
+      }
+    }
+    return lines;
+  }
+
   function compile(project) {
-    const {ordered, detached} = inspectGraph(project);
-    const usesMotion = ordered.some(n => ["move_joint", "pose", "call_action"].includes(n.type));
+    const canvases = project.canvases;
+    const actions = project.actions || [];
+    const actionIds = new Set(actions.map(a => a.id));
+    const compiled = canvases.map(canvas => {
+      const {ordered, detached} = inspectGraph(canvas.nodes, canvas.edges, actionIds);
+      return {canvas, ordered, detached};
+    });
+    const usesMotion = compiled.some(({ordered}) => ordered.some(n => ["move_joint", "pose", "call_action"].includes(n.type)));
+    const usesMove = compiled.some(({ordered}) => ordered.some(n => n.type === "move_joint" || n.type === "pose"));
     const lines = ["#!/usr/bin/env python", "# -*- coding: utf-8 -*-", "# RobanStudio · 经典 Roban / ROS 1 BodyHub"];
     if (project.name) lines.push("# 工程：" + commentText(project.name));
     lines.push("", "import rospy");
@@ -243,22 +278,31 @@
         "    # 等待由 SDK 完成，返回时该段已结束。",
         "    send_custom_bezier(prepared, need_first_frame=False)");
     }
-    if (ordered.some(n => n.type === "move_joint" || n.type === "pose")) {
+    if (usesMove) {
       lines.push("", "", "def move_to(targets, duration_ms):",
         "    tracks = {servo: [[[duration_ms, angle], [0, 0], [0, 0]]]",
         "              for servo, angle in targets.items()}",
         "    play_tracks(tracks)");
     }
-    const used = new Set(ordered.filter(n => n.type === "call_action").map(n => n.params.action_id));
+    const used = new Set();
+    for (const {ordered} of compiled) {
+      for (const n of ordered) if (n.type === "call_action") used.add(n.params.action_id);
+    }
     const functions = new Map();
-    for (const action of project.actions || []) {
+    for (const action of actions) {
       if (!used.has(action.id)) continue;
       const symbol = "action_" + (functions.size + 1);
       functions.set(action.id, {symbol, name: commentText(action.name)});
       lines.push("", "", "def " + symbol + "():", "    # " + commentText(action.name),
         "    play_tracks(" + encodeTracks(action.tracks, 4) + ")");
     }
-
+    const canvasSymbols = [];
+    compiled.forEach(({canvas, ordered}, i) => {
+      const symbol = "canvas_" + (i + 1);
+      canvasSymbols.push(symbol);
+      lines.push("", "", "def " + symbol + "():", "    # " + commentText(canvas.name));
+      lines.push(...emitSteps(ordered, "    ", functions));
+    });
     lines.push("", "", "def main():", "    rospy.init_node('roban_studio', anonymous=True)");
     if (usesMotion) {
       lines.push("    if SetBodyhubTo_setStatus(2) is not True:",
@@ -266,24 +310,12 @@
         "    try:");
     }
     const indent = usesMotion ? "        " : "    ";
-    for (const node of ordered) {
-      const p = node.params;
-      if (node.type === "start") continue;
-      const tag = (node.name || "").trim() ? commentText(node.name.trim()) : "";
-      if (node.type === "call_action") {
-        const action = functions.get(p.action_id);
-        lines.push(indent + action.symbol + "()  # " + (tag ? action.name + " · " + tag : action.name));
-      } else if (node.type === "wait") {
-        lines.push(indent + "rospy.sleep(" + p.duration_ms + " / 1000.0)" + (tag ? "  # " + tag : ""));
-      } else {
-        const targets = node.type === "pose" ? p.targets : [p];
-        const pairs = targets.map(target => target.joint_id + ": " + target.target_deg);
-        lines.push(indent + "move_to({" + pairs.join(", ") + "}, " + p.duration_ms + ")" + (tag ? "  # " + tag : ""));
-      }
-    }
+    compiled.forEach(({canvas}, i) => {
+      lines.push(indent + canvasSymbols[i] + "()  # " + commentText(canvas.name));
+    });
     if (usesMotion) lines.push("    finally:", "        ResetBodyhub()");
     lines.push("", "", "if __name__ == '__main__':", "    main()", "");
-    return {code: lines.join("\n"), ordered, detached};
+    return {code: lines.join("\n"), canvases: compiled.map(c => ({id: c.canvas.id, ordered: c.ordered, detached: c.detached}))};
   }
 
   window.RobanCore = Object.freeze({validateProject, compile, limits, jointName});
