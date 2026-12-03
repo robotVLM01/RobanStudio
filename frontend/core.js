@@ -199,6 +199,17 @@
       "每个程序模块都需要有效的 ID 和名称");
     requireValue(module.description === undefined || typeof module.description === "string",
       "程序模块的描述必须是文本");
+    if (module.kind === "python") {
+      const label = "Python 模块「" + module.name + "」";
+      requireValue(nonemptyString(module.source) && Array.from(module.source).length <= 16000,
+        label + "需要 1 至 16000 字的函数源码");
+      requireValue(module.nodes === undefined && module.edges === undefined, label + "同时包含节点和源码");
+      requireValue(Array.isArray(module.actionIds) && new Set(module.actionIds).size === module.actionIds.length &&
+        module.actionIds.every(id => actionIds.has(id)), label + "动作依赖重复或引用的动作不存在");
+      requireValue(Array.isArray(module.uses) && new Set(module.uses).size === module.uses.length &&
+        module.uses.every(method => window.RobanPythonRobot.methods.includes(method)), label + "使用了未知或重复的接口");
+      return {ordered:[], detached:[]};
+    }
     const sequence = inspectChain(module, actionIds);
     requireValue(!sequence.detached.length, "程序模块「" + module.name + "」内有未连接的积木");
     requireValue(sequence.ordered.length > 1, "程序模块「" + module.name + "」至少需要一个执行积木");
@@ -237,8 +248,7 @@
     inspectGraph(project);
   }
 
-  // All user names go in one-line comments. Identifiers are generated locally,
-  // and all operands in executable Python are validated numbers.
+  // User-visible names used as comments must stay on a single line.
   function commentText(name) {
     return name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, " ");
   }
@@ -258,11 +268,25 @@
     return rows.join("\n");
   }
 
+  // Build a Python Unicode string literal; user-authored source is parsed by the
+  // robot-side verifier, never inserted as statements into the surrounding script.
+  function pythonString(value) {
+    return "u" + JSON.stringify(value).replace(/[\u007f-\u{10ffff}]/gu, char => {
+      const code = char.codePointAt(0);
+      return code <= 65535 ? "\\u" + code.toString(16).padStart(4, "0")
+        : "\\U" + code.toString(16).padStart(8, "0");
+    });
+  }
+
   function compile(project, {reportProgress = false} = {}) {
     const {ordered, detached, moduleChains} = inspectGraph(project);
     const usedModuleIds = new Set(ordered.filter(n => n.type === "call_module").map(n => n.params.module_id));
     const executable = ordered.concat(Array.from(usedModuleIds, id => moduleChains.get(id)).flat());
-    const usesMotion = executable.some(n => ["move_joint", "pose", "call_action"].includes(n.type));
+    const pythonModules = (project.modules || []).filter(m => m.kind === "python" && usedModuleIds.has(m.id));
+    const pythonMethods = new Set(pythonModules.flatMap(m => m.uses));
+    const needsMoveTo = pythonMethods.has("move_joint") || pythonMethods.has("pose") ||
+      executable.some(n => n.type === "move_joint" || n.type === "pose");
+    const usesMotion = needsMoveTo || pythonMethods.has("play_action") || executable.some(n => n.type === "call_action");
     const lines = ["#!/usr/bin/env python", "# -*- coding: utf-8 -*-", "# RobanStudio · 经典 Roban / ROS 1 BodyHub"];
     if (project.name) lines.push("# 工程：" + commentText(project.name));
     lines.push("", "import rospy");
@@ -344,13 +368,16 @@
           "        sys.exit(130)");
       }
     }
-    if (executable.some(n => n.type === "move_joint" || n.type === "pose")) {
+    if (needsMoveTo) {
       lines.push("", "", "def move_to(targets, duration_ms):",
         "    tracks = {servo: [[[duration_ms, angle], [0, 0], [0, 0]]]",
         "              for servo, angle in targets.items()}",
         "    play_tracks(tracks)");
     }
     const used = new Set(executable.filter(n => n.type === "call_action").map(n => n.params.action_id));
+    for (const module of pythonModules) {
+      for (const id of module.actionIds) used.add(id);
+    }
     const functions = new Map();
     for (const action of project.actions || []) {
       if (!used.has(action.id)) continue;
@@ -360,6 +387,9 @@
         "    play_tracks(" + encodeTracks(action.tracks, 4) + ")");
     }
 
+    if (pythonModules.length) {
+      lines.push("", "", window.RobanPython.guard, "", window.RobanPythonRobot.runtime(pythonMethods));
+    }
     const moduleFunctions = new Map();
     function writeBlock(node, indent) {
       const p = node.params;
@@ -385,8 +415,24 @@
       const symbol = "module_" + (moduleFunctions.size + 1);
       const name = commentText(module.name);
       moduleFunctions.set(module.id, {symbol, name});
-      lines.push("", "", "def " + symbol + "():", "    # " + name);
-      for (const node of moduleChains.get(module.id)) writeBlock(node, "    ");
+      if (module.kind === "python") {
+        const source = symbol + "_source", actions = symbol + "_actions", methods = symbol + "_uses";
+        lines.push("", "", source + " = " + pythonString(module.source),
+          actions + " = [" + module.actionIds.map(pythonString).join(", ") + "]",
+          methods + " = [" + module.uses.map(pythonString).join(", ") + "]",
+          "if tuple(map(sorted, inspect_robot_source(" + source + "))) != (sorted(" + actions + "), sorted(" + methods + ")):",
+          "    raise ValueError('Python module dependencies do not match its source')",
+          "", "", "def " + symbol + "():", "    # " + name);
+        const entries = module.actionIds.map(id => pythonString(id) + ": " + functions.get(id).symbol);
+        lines.push("    robot = ModuleRobot({" + entries.join(", ") + "})");
+        const call = "run_robot_module(" + source + ", robot, " + actions + ", " + methods + ")";
+        if (module.uses.includes("wait_for_ball") || module.uses.includes("ball_visible")) {
+          lines.push("    try:", "        " + call, "    finally:", "        robot.close()");
+        } else lines.push("    " + call);
+      } else {
+        lines.push("", "", "def " + symbol + "():", "    # " + name);
+        for (const node of moduleChains.get(module.id)) writeBlock(node, "    ");
+      }
     }
 
     lines.push("", "", "def main():", reportProgress

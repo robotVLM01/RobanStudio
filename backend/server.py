@@ -4,6 +4,7 @@ import json
 import mimetypes
 import subprocess
 import threading
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,9 +16,9 @@ from robot_ssh import RobotSSH, target_fields
 
 BACKEND = Path(__file__).resolve().parent
 FRONTEND = BACKEND.parent / "frontend"
-STATIC = frozenset(("index.html", "core.js", "studio.js", "actions.js", "graph.js",
+STATIC = frozenset(("index.html", "core.js", "python-guard.js", "python-robot.js", "studio.js", "actions.js", "graph.js",
                     "presets.js", "robot-panel.js", "studio.css", "graph.css",
-                    "actions.css", "robot-panel.css", "modules.js", "modules.css"))
+                    "actions.css", "robot-panel.css", "modules.js", "modules.css", "fields.css"))
 MAX_PROJECT_BYTES = 4 * 1024 * 1024
 ACTIVE = {"connecting", "uploading", "running", "stopping", "unknown"}
 
@@ -26,18 +27,50 @@ class Conflict(Exception):
     pass
 
 
-def compile_run(project):
+def run_compiler(script, data, *args):
     try:
         result = subprocess.run(
-            ["node", str(BACKEND / "compile-run.cjs")], input=json.dumps(project, allow_nan=False),
+            ["node", str(BACKEND / script), *args], input=json.dumps(data, allow_nan=False),
             capture_output=True, text=True, encoding="utf-8", timeout=15)
     except FileNotFoundError:
         raise RuntimeError("本机未找到 Node.js。请安装 Node.js 并确认 node 在 PATH 中") from None
     except subprocess.TimeoutExpired:
-        raise ValueError("工程编译超时") from None
+        raise ValueError("代码检查超时") from None
     if result.returncode:
         raise ValueError(result.stderr.strip() or "工程编译失败")
     return json.loads(result.stdout)
+
+
+def compile_run(project):
+    return run_compiler("compile-run.cjs", project)
+
+
+def validate_module(body):
+    if set(body) != {"source", "actions"}:
+        raise ValueError("请提供 MyBlock 源码和动作目录")
+    source, actions = body["source"], body["actions"]
+    if not isinstance(source, str) or not source.strip() or len(source) > 16000:
+        raise ValueError("MyBlock 源码长度须为 1 至 16000 字")
+    if not isinstance(actions, list):
+        raise ValueError("动作目录必须是列表")
+    available = set()
+    for action in actions:
+        if (not isinstance(action, dict) or set(action) != {"id", "name"}
+                or not all(isinstance(v, str) and v.strip() for v in action.values())):
+            raise ValueError("动作目录中的每项都需要 ID 和名称")
+        if action["id"] in available:
+            raise ValueError("动作目录包含重复 ID")
+        available.add(action["id"])
+    metadata = run_compiler("check-python.cjs", source)
+    missing = [key for key in metadata["actionIds"] if key not in available]
+    if missing:
+        raise ValueError("未找到动作 ID：" + "、".join(missing) + "。请从当前动作目录复制 ID。")
+    return metadata
+
+
+@lru_cache(maxsize=1)
+def authoring_reference():
+    return run_compiler("check-python.cjs", None, "--capabilities")
 
 
 class Studio:
@@ -156,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_request(writing=True):
             return
         if self.path not in {"/api/connect", "/api/run", "/api/stop", "/api/import-action",
-                             "/api/modules/generate", "/api/model-settings"}:
+                             "/api/modules/validate", "/api/modules/generate", "/api/model-settings"}:
             self.json_reply(404, {"error": "没有这个操作"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -170,10 +203,12 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length).decode("utf-8"))
             if not isinstance(body, dict):
                 raise ValueError("请求必须是 JSON 对象")
-            if self.path == "/api/modules/generate":
-                status = generate_module(body, self.server.studio.model_settings)
+            if self.path == "/api/modules/validate":
+                status = validate_module(body)
             elif self.path == "/api/model-settings":
                 status = self.server.studio.model_settings.update(body)
+            elif self.path == "/api/modules/generate":
+                status = generate_module(body, self.server.studio.model_settings, validate_module, authoring_reference)
             elif self.path == "/api/import-action":
                 if set(body) != {"source"} or not isinstance(body["source"], str):
                     raise ValueError("请选择包含动作轨迹的 Python 文件")

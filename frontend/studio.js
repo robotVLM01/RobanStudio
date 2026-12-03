@@ -48,11 +48,11 @@
   catch {loadIssue="上次的本地工程未能读取，已打开示例。";}
   let selected=project.nodes.find(n=>n.type==="move_joint")?.id || project.nodes[0].id;
   let shelfTab="blocks", outputTab="code", result=null, toastTimer, scrollCode=true, draggedAction=null;
-  let chatSession=null, projectIdentity=Symbol();
+  let codeEditor=null, projectIdentity=Symbol();
   const past=[], future=[];
   const graph=window.RobanGraph.mount($("canvas"),{
     onSelect(id){
-      showInspectorChat(false);
+      showCodePanel(false);
       if(id!==selected && node(id)){selected=id;graph.render(project,selected);inspector();}
     },
     onMove(id,x,y){change(p=>Object.assign(p.nodes.find(n=>n.id===id),{x,y}),{fields:false});},
@@ -62,7 +62,7 @@
     },
     onDisconnect(from,to){change(p=>{p.edges=p.edges.filter(e=>!(e.from===from&&e.to===to));});},
     onAdd(type,x,y){const source=draggedAction;draggedAction=null;add(type,x,y,source);},
-    onEdit(id){const n=node(id);if(!n)return;selected=id;showInspectorChat(false);inspector();if(n.type==="call_action")openAction(n.params.action_id);else if(n.type==="call_module")openModule(n.params.module_id);else $("fields").querySelector("select,input")?.focus();},
+    onEdit(id){const n=node(id);if(!n)return;selected=id;showCodePanel(false);inspector();if(n.type==="call_action")openAction(n.params.action_id);else if(n.type==="call_module")openModule(n.params.module_id);else $("fields").querySelector("select,input")?.focus();},
     onZoom(percent){$("zoom-level").textContent=Math.round(percent)+"%";}
   });
   function node(id=selected){return project.nodes.find(n=>n.id===id);}
@@ -88,15 +88,19 @@
   }
   function restore(from,to) {
     if(!from.length)return;
+    if(from[from.length-1].projectIdentity!==projectIdentity && !canDiscardCode())return;
     to.push({project,selected,projectIdentity});
     const previous=from.pop();
-    if(previous.projectIdentity!==projectIdentity)closeModuleChat();
+    if(previous.projectIdentity!==projectIdentity)closeCodeEditor();
     ({project,selected,projectIdentity}=previous);
     scrollCode=true;persist();render();graph.fit();
   }
   function replaceProject(next){
-    next=normalize(next);saveHistory();closeModuleChat();projectIdentity=Symbol();project=next;selected=next.nodes.find(n=>n.type==="move_joint")?.id || next.nodes.find(n=>n.type==="start").id;
+    next=normalize(next);
+    if(!canDiscardCode())return false;
+    saveHistory();closeCodeEditor();projectIdentity=Symbol();project=next;selected=next.nodes.find(n=>n.type==="move_joint")?.id || next.nodes.find(n=>n.type==="start").id;
     scrollCode=true;persist();render();graph.fit();
+    return true;
   }
   function defaultParams(type,actionId){
     if(type==="move_joint")return {joint_id:22,target_deg:10,duration_ms:1000};
@@ -118,7 +122,7 @@
       const params=type==="call_module" ? {module_id:source?.moduleId} : defaultParams(type,actionId);
       insertBlock(p,id,type,params,loose?{x,y}:null);
     },{select:id,fit:!loose});
-    if(added)showInspectorChat(false);
+    if(added)showCodePanel(false);
     if(loose && added)toast("已放置积木，连接端口即可加入程序");
   }
   function insertBlock(p,id,type,params,position){
@@ -152,44 +156,43 @@
       }
     }});
   }
-  function showInspectorChat(visible) {
-    $("inspector").classList.toggle("is-chat",visible);
+  function showCodePanel(visible) {
+    $("inspector").classList.toggle("is-code",visible);
     $("fields").hidden=visible;
-    $("module-chat").hidden=!visible;
+    $("myblock-editor").hidden=!visible;
     $("back-to-properties").hidden=!visible;
-    $("inspector-heading").textContent=visible?"自然语言生成":"积木属性";
-    $("open-module-chat")?.setAttribute("aria-expanded",String(visible));
+    $("inspector-heading").textContent=visible?"MyBlock 代码":"积木属性";
+    $("new-myblock")?.setAttribute("aria-expanded",String(visible && !codeEditor?.original));
   }
-  function closeModuleChat() {
-    if(chatSession){chatSession.dispose();chatSession=null;}
-    showInspectorChat(false);
+  function canDiscardCode() {
+    return !codeEditor?.view.isDirty() || window.confirm("放弃当前 MyBlock 未保存的修改？");
   }
-  function focusModuleChat() {
-    showInspectorChat(true);
-    chatSession.focus();
+  function closeCodeEditor() {
+    codeEditor?.view.dispose();
+    codeEditor=null;
+    showCodePanel(false);
+  }
+  function focusCodeEditor(ai=false) {
+    showCodePanel(true);
+    if(ai)codeEditor.view.focusAI();
+    else codeEditor.view.focus();
     if(window.matchMedia("(max-width:820px)").matches)$("inspector").scrollIntoView({block:"start"});
   }
-  function startModuleChat(options,chatDraft) {
-    if(chatSession){
-      if(!window.confirm("已有未结束的模块对话，要用当前草稿替换它吗？"))return false;
-      closeModuleChat();
-    }
-    showInspectorChat(true);
-    chatSession=window.RobanModules.open({...options,chatHost:$("module-chat"),chatDraft,onClose(){
-      closeModuleChat();
-      $("inspector-heading").focus({preventScroll:true});
-    }});
-    const session=chatSession;
-    requestAnimationFrame(()=>{if(chatSession===session && !$("module-chat").hidden)focusModuleChat();});
-    return true;
-  }
   $("back-to-properties").onclick=()=>{
-    showInspectorChat(false);
+    showCodePanel(false);
     $("inspector-heading").focus({preventScroll:true});
   };
-  function openModule(moduleId, capture, generate=false) {
-    if(generate && chatSession){focusModuleChat();return;}
+  function openModule(moduleId, capture, mode="steps") {
     const original=project.modules.find(m=>m.id===moduleId);
+    const ai=mode==="ai";
+    const editCode=mode!=="steps" || original?.kind==="python";
+    if(editCode && codeEditor){
+      if((ai && !$("myblock-editor").hidden) || JSON.stringify(original)===JSON.stringify(codeEditor.original)){
+        focusCodeEditor(ai);return;
+      }
+      if(!canDiscardCode())return;
+      closeCodeEditor();
+    }
     const catalog=project.actions.slice();
     const presetIds=new Set(actionLibrary.presets.map(a=>actionLibrary.include(catalog,a,()=>uid("action"))));
     const actionOptions=catalog.map(action=>{
@@ -197,13 +200,15 @@
       const label=duplicate ? action.name+"（"+(presetIds.has(action.id)?"预设":"工程")+" · "+action.id+"）" : action.name;
       return {id:action.id,name:label};
     });
-    const initial=original ? core.validateModule(original,project.actions).ordered.slice(1) : capture;
+    const initial=original && original.kind!=="python" ? core.validateModule(original,project.actions).ordered.slice(1) : capture;
     const callId=uid("block"), id=original?.id || uid("module");
     const options={id,original,steps:initial,capture,catalog,actionOptions,uid,localService,onSave(module){
       change(p=>{
-        for(const step of module.nodes){
-          if(step.type!=="call_action" || p.actions.some(a=>a.id===step.params.action_id))continue;
-          const action=catalog.find(a=>a.id===step.params.action_id);
+        const refs=module.kind==="python" ? module.actionIds :
+          module.nodes.filter(n=>n.type==="call_action").map(n=>n.params.action_id);
+        for(const actionId of new Set(refs)){
+          if(p.actions.some(a=>a.id===actionId))continue;
+          const action=catalog.find(a=>a.id===actionId);
           if(!action)throw new Error("模块引用的动作不存在");
           p.actions.push(copy(action));
         }
@@ -236,8 +241,14 @@
       },{raise:true,select:original?selected:callId,fit:!original});
       toast(original?"程序模块已更新":"程序模块已插入");
     }};
-    if(generate)startModuleChat(options);
-    else window.RobanModules.open({...options,onChat:draft=>startModuleChat(options,draft)});
+    if(editCode){
+      const view=window.RobanModules.openCode({...options,ai,host:$("myblock-editor"),onClose(){
+        closeCodeEditor();
+        $("inspector-heading").focus({preventScroll:true});
+      }});
+      codeEditor={original,view};
+      focusCodeEditor(ai);
+    }else window.RobanModules.open(options);
   }
   function shelf() {
     const el=$("shelf");el.replaceChildren();
@@ -305,16 +316,19 @@
       }
       const hasSteps=result.ordered.some(n=>n.type!=="start"&&n.type!=="call_module");
       const tools=[
+        ["AI 编写 MyBlock",()=>openModule(null,null,"ai"),false],
+        ["新建 MyBlock",()=>openModule(null,null,"code"),false],
         ["新建程序模块",()=>openModule(),false],
-        ["封装主程序片段",()=>window.RobanModules.chooseRange({ordered:result.ordered,selected,actions:project.actions,onChoose:nodes=>openModule(null,nodes)}),!hasSteps],
-        ["自然语言生成",()=>openModule(null,null,true),false],
-        ["API Key 设置",()=>window.RobanModules.openSettings(localService),false]
+        ["封装主程序片段",()=>window.RobanModules.chooseRange({ordered:result.ordered,selected,actions:project.actions,onChoose:nodes=>openModule(null,nodes)}),!hasSteps]
       ];
       for(const [label,handler,disabled] of tools){
         const b=document.createElement("button");b.className="fullbtn";b.textContent=label;b.disabled=disabled;b.onclick=handler;
-        if(label==="自然语言生成"){
-          b.id="open-module-chat";b.setAttribute("aria-controls","module-chat");
-          b.setAttribute("aria-expanded",String(!$("module-chat").hidden));
+        if(label==="新建 MyBlock"){
+          b.id="new-myblock";b.setAttribute("aria-controls","myblock-editor");
+          b.setAttribute("aria-expanded",String(!$("myblock-editor").hidden && !codeEditor?.original));
+        }
+        if(label==="AI 编写 MyBlock"){
+          b.id="ai-myblock";b.setAttribute("aria-controls","myblock-editor");
         }
         el.append(b);
       }
@@ -350,9 +364,11 @@
       markup+=field("选择动作",'<select id="field-action"></select>')+
       '<button id="edit-action" class="form-button">'+icon("edit")+'编辑动作轨迹</button>';
     }else if(n.type==="call_module"){
+      const module=project.modules.find(m=>m.id===p.module_id);
       markup+=field("工程模块",'<select id="field-module">'+project.modules.map(m=>'<option value="'+esc(m.id)+'"'+
         (m.id===p.module_id?" selected":"")+'>'+esc(m.name)+'</option>').join("")+'</select>')+
-        '<button id="edit-module" class="form-button">'+icon("edit")+'编辑模块步骤</button>';
+        (module?.kind==="python" && module.description ? '<p class="field-note">'+esc(module.description)+'</p>' : '')+
+        '<button id="edit-module" class="form-button">'+icon("edit")+(module?.kind==="python"?'编辑 MyBlock 代码':'编辑模块步骤')+'</button>';
     }else markup+='<p class="field-note">程序从这里开始，沿右侧端口的连线依次执行。</p>';
     if(n.type!=="start")markup+='<div class="field-footer"><button class="danger" id="delete-block">'+icon("trash")+'移除积木</button></div>';
     el.innerHTML=markup;
@@ -433,7 +449,7 @@
     if(detached.length&&!window.confirm("有 "+detached.length+" 个积木未接入主程序。仅导出已连接的部分？"))return;
     download(code,filename()+".py","text/x-python;charset=utf-8");toast("已导出 Python 程序");}
   $("project-name").onchange=e=>{const name=e.target.value.trim()||"未命名工程";change(p=>{p.name=name;});e.target.value=name;};
-  $("new-project").onclick=()=>{replaceProject(blank("未命名工程"));$("project-name").focus();$("project-name").select();toast("已新建工程，可用撤销返回");};
+  $("new-project").onclick=()=>{if(replaceProject(blank("未命名工程"))){$("project-name").focus();$("project-name").select();toast("已新建工程，可用撤销返回");}};
   $("open-project").onclick=()=>$("project-file").click();
   async function readFile(input,actionOnly){
     const file=input.files[0];input.value="";if(!file)return;
@@ -452,7 +468,8 @@
         data=JSON.parse((await file.text()).replace(/^\uFEFF/,""));
       }
       if(!actionOnly && data && Object.hasOwn(data,"version")){
-        replaceProject(data);toast("已打开工程");return;
+        if(replaceProject(data))toast("已打开工程");
+        return;
       }
       if(data && Object.hasOwn(data,"tracks") && Object.hasOwn(data,"schema_version"))
         throw new Error("这是录制器时间线工程，请先在录制器中导出 .act.json");
@@ -476,7 +493,7 @@
     else {const el=document.createElement("textarea");el.value=result.code;document.body.append(el);el.select();const ok=document.execCommand("copy");el.remove();if(!ok)throw Error();}
     toast("已复制完整 Python 程序");}catch{toast("浏览器未允许复制，可使用“导出 Python”",true);}};
   document.addEventListener("keydown",e=>{
-    if(document.querySelector("dialog[open]") || e.target.closest("#module-chat"))return;
+    if(document.querySelector("dialog[open]") || e.target.closest("#myblock-editor, #model-settings-panel"))return;
     const editing=e.target.closest("input,textarea,select,[contenteditable=true]");
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();if(editing)e.target.blur();saveFile();return;}
     if(editing)return;
@@ -484,6 +501,7 @@
     else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();restore(future,past);}
     else if(e.key==="Delete"&&!e.defaultPrevented && !e.target.closest("button")){e.preventDefault();removeSelected();}
   });
+  window.RobanModules.mountSettings($("toggle-model-settings"), $("model-settings-panel"), localService);
   const robotPanel=window.RobanRobotPanel.mount({
     getProject:()=>project,
     getProgram:()=>result,

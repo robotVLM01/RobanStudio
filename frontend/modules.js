@@ -51,14 +51,35 @@
     return field(label, input);
   }
 
-  function openSettings(localService) {
-    const el = dialog("API Key 设置");
-    el.classList.add("model-settings");
-    const close = button("关闭", () => el.close());
+  function mountSettings(toggle, panel, localService) {
+    const el = panel.querySelector("#model-settings-content");
+    let refresh;
+    const key = element("input");
+    key.type = "password";
+    key.autocomplete = "off";
+
+    function setOpen(open) {
+      panel.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      if (open) {
+        refresh?.();
+        panel.querySelector("h2").focus();
+      } else {
+        key.value = "";
+        toggle.focus();
+      }
+    }
+    toggle.onclick = () => setOpen(panel.hidden);
+    panel.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) {
+        event.preventDefault();
+        setOpen(false);
+      }
+    });
+    const close = button("关闭", () => setOpen(false));
     if (!localService) {
       el.append(element("p", "", "在 RobanStudio 目录运行以下命令，然后打开终端显示的本机地址来设置 API Key。"),
         element("code", "", "python3 backend/server.py"), close);
-      el.showModal();
       return;
     }
     const form = element("form");
@@ -71,9 +92,6 @@
     customModel.placeholder = "供应商提供的模型 ID";
     const customField = field("自定义模型 ID", customModel);
     customField.hidden = true;
-    const key = element("input");
-    key.type = "password";
-    key.autocomplete = "off";
     for (const input of [base, customModel, key]) {
       input.spellcheck = false;
       input.autocapitalize = "none";
@@ -92,7 +110,7 @@
     form.append(source, fields, status, footer);
     el.append(form);
 
-    const abort = new AbortController();
+    let pending = false;
     let settings;
     const drafts = new Map();
     let visibleProvider;
@@ -130,11 +148,19 @@
       reset.disabled = busy || settings?.source !== "page";
     }
     async function update(body) {
+      if (pending) return;
+      pending = true;
+      if (!body) {
+        settings = undefined;
+        visibleProvider = undefined;
+        drafts.clear();
+        source.textContent = "";
+      }
       setBusy(true);
-      if (body) status.textContent = "正在更新设置…";
+      status.textContent = body ? "正在更新设置…" : "正在读取模型设置…";
       try {
         const response = await fetch("/api/model-settings", {
-          method:body ? "POST" : "GET", signal:abort.signal, cache:"no-store", redirect:"error",
+          method:body ? "POST" : "GET", cache:"no-store", redirect:"error",
           ...(body ? {headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {})
         });
         const result = await response.json();
@@ -151,8 +177,9 @@
         source.textContent = sources[settings.source];
         status.textContent = body?.reset ? "已清除页面设置。" : body ? "设置已保存。" : "";
       } catch (err) {
-        if (!abort.signal.aborted) status.textContent = err instanceof SyntaxError ? "请从最新版本的本机工作台打开模型设置。" : err.message;
+        status.textContent = err instanceof SyntaxError ? "请从最新版本的本机工作台打开模型设置。" : err.message;
       } finally {
+        pending = false;
         setBusy(false);
       }
     }
@@ -160,9 +187,7 @@
       event.preventDefault();
       if (!save.disabled) update({baseUrl:base.value.trim(), model:selectedModel(), apiKey:key.value.trim()});
     };
-    el.addEventListener("close", () => { key.value = ""; abort.abort(); }, {once:true});
-    el.showModal();
-    update();
+    refresh = () => update();
   }
 
   function chooseRange({ordered, selected, actions, onChoose}) {
@@ -197,66 +222,30 @@
     el.showModal();
   }
 
-  function revisionRequest(message, name, description, steps, lastIntent) {
-    if (!name && !steps.length && !lastIntent && (!description || description === message)) return message;
-    // Imported projects can carry additional metadata. Only share motion parameters.
-    const sequence = steps.map(({type, params}) => {
-      const {action_id, duration_ms, joint_id, target_deg, targets} = params;
-      if (type === "call_action") return {type, params:{action_id}};
-      if (type === "move_joint") return {type, params:{joint_id, target_deg, duration_ms}};
-      if (type === "pose") return {type, params:{targets:targets.map(({joint_id, target_deg}) => ({joint_id, target_deg})), duration_ms}};
-      return {type, params:{duration_ms}};
-    });
-    let context = "请根据本次要求修改草稿，返回完整步骤。\n当前草稿：" +
-      JSON.stringify({name, steps:sequence}) + "\n本次要求：" + message;
-    for (const [label, value] of [["上次意图", lastIntent], ["模块描述", description === lastIntent ? "" : description]]) {
-      const prefix = "\n" + label + "：";
-      const remaining = 4000 - Array.from(context + prefix).length;
-      if (remaining > 0 && value && value !== message)
-        context += prefix + Array.from(value).slice(0, remaining).join("");
-    }
-    return context;
-  }
-
-  function describeStep({type, params}, catalog) {
-    if (type === "call_action") {
-      const action = catalog.find(a => a.id === params.action_id);
-      const duration = Math.max(...Object.values(action.tracks).map(frames => frames.at(-1)[0][0]));
-      return action.name + " · " + duration + " ms";
-    }
-    let label = types[type];
-    if (type === "move_joint") label = core.jointName(params.joint_id) + " → " + params.target_deg + "°";
-    if (type === "pose") label += "（" + params.targets.length + " 个关节）";
-    return label + " · " + params.duration_ms + " ms";
-  }
-
-  function open({id, original, steps:initial, capture, catalog, actionOptions, localService, uid, onSave,
-                 chatHost, chatDraft, onChat, onClose}) {
+  function open({id, original, steps:initial, capture, catalog, actionOptions, uid, onSave}) {
     const title = original ? "编辑程序模块" : capture ? "封装程序模块" : "新建程序模块";
-    const el = chatHost ? element("section", "module-chat") : dialog(title);
-    const form = element("form", chatHost ? "module-chat-editor" : "");
+    const el = dialog(title);
+    const form = element("form");
     const name = element("input");
     name.required = true;
-    name.value = chatDraft?.name ?? original?.name ?? "";
+    name.value = original?.name ?? "";
     name.placeholder = "例如：点头致意";
     const description = element("textarea");
     description.rows = 2;
-    description.value = chatDraft?.description ?? original?.description ?? "";
+    description.value = original?.description ?? "";
     description.placeholder = "例如：先低头，等待 500 毫秒，再让头部回正。";
     const header = element("div", "module-metadata");
-    header.append(field("模块名称", name), field("自然语言描述", description));
+    header.append(field("模块名称", name), field("模块说明", description));
 
-    let steps = structuredClone(chatDraft?.steps ?? initial ?? []);
+    const steps = structuredClone(initial ?? []);
     const stepList = element("div", "module-steps");
     const alert = element("p", "module-alert");
     alert.setAttribute("role", "status");
     const save = element("button", "module-primary", original ? "保存修改" : capture ? "封装并替换片段" : "保存并插入");
     save.type = "submit";
-    const abort = new AbortController();
-    let draftSummary;
 
     function definition(draftName, sequence) {
-      const start = original?.nodes.find(n => n.type === "start") || {id:uid("start"), type:"start", params:{}, x:40, y:80};
+      const start = original?.nodes?.find(n => n.type === "start") || {id:uid("start"), type:"start", params:{}, x:40, y:80};
       const nodes = [start, ...sequence.map((s,i) => ({
         id:s.id || uid("step"), type:s.type, params:s.params, x:start.x + (i + 1) * 196, y:start.y
       }))];
@@ -272,7 +261,6 @@
     }
     function draw() {
       stepList.replaceChildren();
-      if (draftSummary) draftSummary.textContent = "编辑草稿 · " + steps.length + " 步";
       steps.forEach((step,i) => {
         const row = element("section", "module-step");
         const line = element("div", "module-step-head");
@@ -324,139 +312,249 @@
     }
 
     const add = button("＋ 添加步骤", () => { steps.push({id:uid("step"),type:"wait",params:defaults("wait")}); draw(); });
-    const close = chatHost ? onClose : () => el.close();
-    const cancel = button("取消", close);
     const footer = element("div", "module-buttons");
-    if (!chatHost) footer.append(cancel);
-    footer.append(save);
-    form.append(header);
-    if (!chatHost && onChat) {
-      const gen = element("div", "module-generate");
-      gen.append(button("自然语言生成", () => {
-        const draft = {name:name.value, description:description.value, steps:structuredClone(steps)};
-        if (onChat(draft) !== false) el.close();
-      }), button("API Key 设置", () => openSettings(localService)));
-      form.append(gen);
-    }
-    form.append(element("h3","","执行步骤"),stepList,add,alert,footer);
+    footer.append(button("取消", () => el.close()), save);
+    form.append(header, element("h3", "", "执行步骤"), stepList, add, alert, footer);
     form.onsubmit = event => {
       event.preventDefault();
       if (!steps.length) { alert.textContent = "请至少添加一个步骤。"; return; }
-      try { onSave(definition(name.value.trim(), steps)); close(); }
+      try { onSave(definition(name.value.trim(), steps)); el.close(); }
       catch (err) { alert.textContent = err.message; }
     };
-    if (!chatHost) {
-      el.append(form);
-      draw();
-      el.showModal();
-      name.focus();
-      return;
-    }
-
-    const tools = element("div", "module-chat-tools");
-    tools.append(button("API Key 设置", () => openSettings(localService)), cancel);
-    const log = element("div", "module-chat-log");
-    log.setAttribute("role", "log");
-    log.setAttribute("aria-label", "对话记录");
-    function say(role, text) {
-      const entry = element("div", "module-chat-message is-" + role);
-      entry.append(element("span", "module-chat-role", role === "user" ? "你" : "助手"),
-        element("p", "module-chat-text", text));
-      log.append(entry);
-      log.scrollTop = log.scrollHeight;
-    }
-    const draft = element("details", "module-chat-draft");
-    draftSummary = element("summary");
-    draft.append(draftSummary, form);
-    draft.hidden = !steps.length && !name.value && !description.value;
-    const composer = element("form", "module-chat-composer");
-    const message = element("textarea");
-    message.rows = 2;
-    message.setAttribute("aria-label", "聊天消息");
-    message.placeholder = "描述动作，或告诉我想怎样修改…";
-    message.value = chatDraft && description.value !== original?.description ? description.value : "";
-    const send = element("button", "module-primary", "发送");
-    send.type = "submit";
-    send.disabled = !localService;
-    const status = element("p", "module-chat-status", localService ? "" : "请通过 RobanStudio 本机服务打开工作台。");
-    status.setAttribute("role", "status");
-    composer.append(message, send, status);
-    el.append(tools, log, draft, composer);
-    chatHost.replaceChildren(el);
-    say("assistant", steps.length ? "可以继续修改当前草稿。告诉我想调整哪些动作或时长。" :
-      "想让机器人做什么？例如：先低头，等待 500 毫秒，再让头部回正。");
+    el.append(form);
     draw();
+    el.showModal();
+    name.focus();
+  }
 
-    let busy = false;
-    let generatedName;
-    let lastIntent = "";
-    composer.onsubmit = async event => {
+  function robotReference(actions) {
+    const details = element("details", "myblock-reference");
+    details.append(element("summary", "", "机器人接口与动作 ID"));
+    const methods = [
+      ["robot.wait_ms(500)", "等待 500 毫秒"],
+      ["robot.move_joint(22, 10, 800)", "22 号关节在 800 毫秒内转到 10°"],
+      ["robot.pose({21: 0, 22: 10}, 800)", "多个关节同步转动"],
+      ["rospy.wait_for_message(topic, Image, timeout=5)", "读取 ROS 相机话题的一帧图像"],
+      ["CvBridge().imgmsg_to_cv2(msg, 'bgr8')", "将 ROS 图像转换为 OpenCV 彩色图像"],
+      ["cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)", "把图像转为 HSV，可在模块内实现颜色识别"],
+      ["robot.play_action('动作ID')", "调用下列动作"]
+    ];
+    const list = element("dl");
+    for (const [example, meaning] of methods) {
+      const term = element("dt");
+      term.append(element("code", "", example));
+      list.append(term, element("dd", "", meaning));
+    }
+    details.append(list, element("p", "", "相机话题默认为 /camera/color/image_raw。关节运动时长按 10 毫秒递增。"));
+    if (actions.length) {
+      const ids = element("ul");
+      for (const action of actions) {
+        const item = element("li");
+        item.append(document.createTextNode(action.name + " "), element("code", "", action.id));
+        ids.append(item);
+      }
+      details.append(element("h3", "", "可用动作 ID"), ids);
+    }
+    return details;
+  }
+
+  function openCode({host, original, id, actionOptions, localService, onSave, onClose, ai=false}) {
+    const template = "def run(robot):\n    pass\n";
+    const form = element("form", "myblock-form");
+    const name = element("input");
+    name.required = true;
+    name.placeholder = "例如：识别红球后举手";
+    name.value = original?.name ?? "";
+    const description = element("textarea");
+    description.rows = 2;
+    description.value = original?.description ?? "";
+    const source = element("textarea", "myblock-source");
+    source.value = original?.source ?? template;
+    source.rows = 10;
+    source.required = true;
+    source.id = "myblock-source";
+    source.spellcheck = false;
+    source.autocapitalize = "off";
+    source.wrap = "off";
+    source.setAttribute("autocorrect", "off");
+    const initial = {name:name.value, description:description.value, source:source.value};
+    source.addEventListener("beforeinput", event => {
+      if (!event.cancelable || event.isComposing ||
+          !["insertLineBreak","insertParagraph"].includes(event.inputType)) return;
+      const start = source.selectionStart;
+      const before = source.value.slice(0, start);
+      const line = before.slice(before.lastIndexOf("\n") + 1);
+      let indent = line.match(/^[ \t]*/)[0];
+      if (!line.trimStart().startsWith("#") && /:\s*(?:#.*)?$/.test(line)) {
+        indent += indent.includes("\t") ? "\t" : "    ";
+      }
+      if (!indent) return;
       event.preventDefault();
-      if (busy || !localService || abort.signal.aborted) return;
-      const intent = message.value.trim();
-      if (!intent) { status.textContent = "请先输入动作或修改要求。"; message.focus(); return; }
-      const request = revisionRequest(intent, name.value.trim(), description.value.trim(), steps, lastIntent);
-      if (Array.from(request).length > 4000) {
-        status.textContent = "当前草稿和消息合计超过 4000 字，请缩短消息或简化草稿后发送。";
-        return;
+      const insertion = "\n" + indent;
+      // Native text insertion keeps the newline and its indentation in one undo step.
+      if (!document.execCommand("insertText", false, insertion)) {
+        source.setRangeText(insertion, start, source.selectionEnd, "end");
+        source.dispatchEvent(new Event("input", {bubbles:true}));
       }
-      busy = send.disabled = true;
-      const controls = Array.from(form.elements).filter(control => !control.disabled);
-      controls.forEach(control => { control.disabled = true; });
-      say("user", intent);
-      message.value = "";
-      status.textContent = "正在生成步骤…";
-      alert.textContent = "";
+    });
+    const sourceBar = element("div", "myblock-source-bar");
+    const sourceLabel = element("label", "", "Python 源码");
+    sourceLabel.htmlFor = source.id;
+    sourceBar.append(sourceLabel, button("复制源码", async () => {
       try {
-        const response = await fetch("/api/modules/generate", {method:"POST", signal:abort.signal,
-          headers:{"Content-Type":"application/json","X-RobanStudio":"1"},
-          body:JSON.stringify({description:request, actions:actionOptions})});
+        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(source.value);
+        else { source.select(); if (!document.execCommand("copy")) throw Error(); }
+        status.textContent = "源码已复制。";
+      } catch {
+        source.focus();
+        source.select();
+        status.textContent = "已选中源码，可使用系统复制快捷键。";
+      }
+    }));
+
+    const actions = element("div", "myblock-actions");
+    const check = button("校验代码", () => validate(false));
+    const save = element("button", "module-primary", original ? "保存修改" : "保存并插入");
+    save.type = "submit";
+    actions.append(button("取消", onClose), check, save);
+    const offlineMessage = "校验与保存需要本机工作台。请在 RobanStudio 目录运行 python3 backend/server.py，再打开终端显示的地址。";
+    const status = element("p", "myblock-status", localService ? "" : offlineMessage);
+    status.setAttribute("role", "status");
+    const author = element("details", "myblock-author");
+    author.open = ai;
+    const intent = element("textarea");
+    intent.rows = 3;
+    intent.maxLength = 4000;
+    intent.placeholder = "描述感知、判断和动作，或说明如何修改当前代码…";
+    const write = button("编写代码", generate);
+    const stop = button("停止编写", () => {
+      cancelRequest();
+      generationStatus.textContent = "本次编写已取消。";
+    });
+    const generationStatus = element("p", "myblock-status", localService ? "" : offlineMessage);
+    generationStatus.setAttribute("role", "status");
+    const authorActions = element("div", "myblock-author-actions");
+    authorActions.append(stop, write);
+    const authorBody = element("div", "myblock-author-body");
+    authorBody.append(field("任务要求", intent), authorActions, generationStatus);
+    author.append(element("summary", "", "AI 编写"), authorBody);
+    form.append(author, field("模块名称", name), sourceBar, source, field("模块说明（选填）", description),
+      actions, status, robotReference(actionOptions));
+    host.replaceChildren(form);
+
+    let pending = null, generating = false, generatedName = "";
+    function hasSource() {
+      return Boolean(source.value.trim() && source.value.trim() !== template.trim());
+    }
+    function setPending(request, writing=false) {
+      pending = request;
+      generating = writing;
+      check.disabled = save.disabled = Boolean(request) || !localService;
+      stop.hidden = !writing;
+      write.disabled = Boolean(request) || !localService || !intent.value.trim();
+      write.textContent = hasSource() ? "修改代码" : "编写代码";
+    }
+    function cancelRequest() {
+      pending?.abort();
+      setPending(null);
+    }
+    setPending(null);
+    form.addEventListener("input", () => {
+      if (generating) generationStatus.textContent = "输入已更改，本次编写已取消。";
+      cancelRequest();
+      status.textContent = localService ? "" : offlineMessage;
+    });
+    async function generate() {
+      const task = intent.value.trim();
+      if (!localService || pending || !task) return;
+      const payload = {description: task, actions: actionOptions};
+      if (hasSource()) payload.currentSource = source.value;
+      const request = new AbortController();
+      setPending(request, true);
+      generationStatus.textContent = payload.currentSource ? "正在修改当前源码…" : "正在编写模块源码…";
+      status.textContent = "";
+      try {
+        const response = await fetch("/api/modules/generate", {
+          method:"POST", signal:request.signal, headers:{"Content-Type":"application/json"},
+          body:JSON.stringify(payload)
+        });
         if (!response.headers.get("Content-Type")?.includes("application/json"))
-          throw new Error("请从 RobanStudio 本机服务打开工作台。");
-        const data = await response.json();
-        if (abort.signal.aborted) return;
-        if (!response.ok) throw new Error(data.error || "生成失败，请重试。");
-        if (!Array.isArray(data.steps) || !data.steps.length || typeof data.name !== "string" || !data.name.trim())
-          throw new Error("模型返回的模块缺少名称或步骤。");
-        const planned = data.steps.map(s => ({id:uid("step"), type:s.type, params:s.params}));
-        const module = definition(data.name, planned);
-        core.validateProject({version:1, nodes:[{id:"s",type:"start",params:{},x:0,y:0}], edges:[], actions:catalog, modules:[module]});
-        const summary = planned.map((step, i) => (i + 1) + ". " + describeStep(step, catalog)).join("\n");
+          throw new Error("未收到编写结果，请检查 RobanStudio 本机服务。");
+        const result = await response.json();
+        if (pending !== request) return;
+        if (!response.ok) throw new Error(result.error || "模块编写失败。");
+        if (result.kind !== "python" || typeof result.source !== "string" || !result.source.trim()
+            || typeof result.name !== "string" || !result.name.trim())
+          throw new Error("模型未返回完整的 Python 模块。");
+        source.value = result.source;
         if (!name.value.trim() || name.value === generatedName) {
-          name.value = data.name.trim();
-          generatedName = name.value;
+          generatedName = name.value = result.name.trim();
         }
-        if (!description.value.trim()) description.value = intent;
-        lastIntent = intent;
-        steps = planned;
-        draw();
-        draft.hidden = false;
-        draft.open = true;
-        say("assistant", "《" + name.value + "》草稿\n" + summary);
-        status.textContent = "";
-      } catch (err) {
-        if (abort.signal.aborted) return;
-        say("assistant", err.message);
-        status.textContent = "生成失败，可修改消息后重试。";
-        if (!message.value) message.value = intent;
+        if (!description.value.trim()) description.value = task;
+        intent.value = "";
+        generationStatus.textContent = "源码已更新，可编辑或继续提出修改要求。";
+      } catch (error) {
+        if (pending === request) generationStatus.textContent = error.message;
       } finally {
-        if (!abort.signal.aborted) {
-          controls.forEach(control => { control.disabled = false; });
-          busy = send.disabled = false;
-        }
+        if (pending === request) setPending(null);
       }
+    }
+    form.onsubmit = event => {
+      event.preventDefault();
+      validate(true);
     };
-    message.onkeydown = event => {
-      if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    form.addEventListener("keydown", event => {
+      if (event.key.toLowerCase() === "s" && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
         event.preventDefault();
-        composer.requestSubmit();
+        event.stopPropagation();
+        if (!event.repeat && !event.isComposing && !save.disabled) form.requestSubmit(save);
       }
-    };
+    });
+    async function validate(commit) {
+      if (pending || !localService) return;
+      const title = name.value.trim();
+      if (commit && !title) { name.focus(); status.textContent = "请输入模块名称。"; return; }
+      const code = source.value;
+      if (!code.trim()) { source.focus(); status.textContent = "请输入 Python 源码。"; return; }
+      const request = new AbortController();
+      setPending(request);
+      status.textContent = "正在校验代码…";
+      try {
+        const response = await fetch("/api/modules/validate", {
+          method:"POST", signal:request.signal, headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({source:code, actions:actionOptions})
+        });
+        if (!response.headers.get("Content-Type")?.includes("application/json"))
+          throw new Error("未收到校验结果，请检查 RobanStudio 本机服务。");
+        const result = await response.json();
+        if (request !== pending) return;
+        if (!response.ok) throw new Error(result.error || "代码校验失败。");
+        if (!Array.isArray(result.actionIds) || !Array.isArray(result.uses))
+          throw new Error("本机服务返回的模块依赖无效。");
+        if (commit) {
+          onSave({id, kind:"python", name:title, description:description.value.trim(),
+            source:code, actionIds:result.actionIds, uses:result.uses});
+          onClose();
+        } else status.textContent = "代码校验通过。";
+      } catch (error) {
+        if (request === pending) status.textContent = error.message;
+      } finally {
+        if (request === pending) setPending(null);
+      }
+    }
     return {
-      focus() { message.focus({preventScroll:true}); },
-      dispose() { abort.abort(); el.remove(); }
+      focus() { (original ? source : name).focus({preventScroll:true}); },
+      focusAI() { author.open = true; intent.focus({preventScroll:true}); },
+      isDirty() {
+        return Boolean(intent.value.trim()) || name.value !== initial.name || description.value !== initial.description || source.value !== initial.source;
+      },
+      dispose() {
+        pending?.abort();
+        pending = null;
+        form.remove();
+      }
     };
   }
 
-  window.RobanModules = {chooseRange, open, openSettings};
+  window.RobanModules = {chooseRange, open, openCode, mountSettings};
 })();

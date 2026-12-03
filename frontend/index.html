@@ -11,6 +11,9 @@
   <link rel="stylesheet" href="actions.css">
   <link rel="stylesheet" href="robot-panel.css">
   <link rel="stylesheet" href="modules.css">
+  <link rel="stylesheet" href="fields.css">
+  <script defer src="python-guard.js"></script>
+  <script defer src="python-robot.js"></script>
   <script defer src="core.js"></script>
   <script defer src="graph.js"></script>
   <script defer src="actions.js"></script>
@@ -23,15 +26,20 @@
 <header class="appbar">
   <div class="logo"><span class="logomark" aria-hidden="true"><i></i><i></i><i></i></span>Roban<span>Studio</span></div>
   <div class="project-cell"><i data-icon="file"></i><input id="project-name" aria-label="工程名称" maxlength="80" value="头部动作演示" title="点击修改工程名称"></div>
-  <nav class="files" aria-label="工程文件">
+  <nav class="files" aria-label="工程文件与设置">
     <button id="new-project" class="top-tool" title="新建工程"><i data-icon="new"></i><span>新建</span></button>
     <button id="open-project" class="top-tool" title="打开工程 JSON"><i data-icon="folder"></i><span>打开</span></button>
     <button id="save-project" class="top-tool" title="保存工程 JSON"><i data-icon="save"></i><span>保存工程</span></button>
     <button id="export-python" class="export"><i data-icon="download"></i>导出 Python</button>
+    <button type="button" id="toggle-model-settings" class="top-tool" aria-controls="model-settings-panel" aria-expanded="false">API Key 设置</button>
   </nav>
   <input id="project-file" type="file" accept=".json,application/json" hidden>
   <input id="action-file" type="file" accept=".json,application/json" hidden>
 </header>
+<section id="model-settings-panel" class="model-settings" aria-labelledby="model-settings-heading" hidden>
+  <h2 id="model-settings-heading" tabindex="-1">API Key 设置</h2>
+  <div id="model-settings-content"></div>
+</section>
 <main class="workspace">
   <aside class="toolbox" aria-label="编程工具箱">
     <div class="toolbox-title"><i data-icon="blocks"></i><h2>工具箱</h2></div>
@@ -66,7 +74,7 @@
       <button type="button" id="back-to-properties" aria-label="返回积木属性" hidden>返回属性</button>
     </div>
     <div id="fields" class="fields"></div>
-    <div id="module-chat" hidden></div>
+    <div id="myblock-editor" hidden></div>
   </aside>
 </main>
 <footer class="statusbar"><span><i id="save-dot"></i><span id="save-status">本地工作区</span></span><span id="program-status"></span></footer>
