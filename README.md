@@ -31,7 +31,18 @@ python3 backend/server.py
 
 打开 [本机工作台](http://127.0.0.1:8765/)。页面和 Python 服务使用同一地址，服务只监听本机。若该端口已被录制器等程序占用，可用 `python3 backend/server.py --port 8766` 换端口。双击 `frontend/index.html` 仍可离线编程。通过「保存工程」和「打开」可在两种打开方式之间转移工程。
 
-**连接和运行。** 保持机器人端的 ROS master 和 BodyHub 运行。先用系统 SSH 核对主机指纹，并确保该用户名可以用默认密钥或 SSH agent 非交互登录。在页面的「机器人」里填写实际地址、用户名和 SSH 端口并连接。本机服务使用这些字段，读取已知主机记录。自定义私钥可先加入 SSH agent。需要固定本次操作目标时可用 `python3 backend/server.py --robot 主机名 --user 用户名` 启动。
+**Windows 后端。** 上面的 `server.py` 依赖系统 OpenSSH、Unix 域套接字（`ControlMaster -S`）和 `/tmp`，无法在 Windows 原生运行。Windows 请改用 paramiko 版后端 `backend/server_win.py`：
+
+```sh
+pip install paramiko
+python backend/server_win.py
+```
+
+它与 `server.py` 共用同一套 HTTP 服务、编译、动作导入与 AI 逻辑，只是把 SSH 传输换成纯 Python 的 paramiko（不依赖系统 `ssh`、无需密钥，跨平台），因此既能在 Windows 上原生运行，也能用密码登录。打开 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)，在「机器人」里填写地址、用户名、端口和密码即可连接。
+
+两套后端的区别：`server.py`（Linux/macOS）用系统 OpenSSH，密钥/agent 免密登录，走 ControlMaster 长连接；`server_win.py`（Windows，也可在 Linux/macOS 使用）用 paramiko，支持密码与密钥登录，连接复用 paramiko 通道。其余功能与页面完全相同。
+
+**连接和运行。** 保持机器人端的 ROS master 和 BodyHub 运行。在页面的「机器人」里填写实际地址、用户名、SSH 端口和密码并连接。密码留空时，Linux/macOS 后端用默认密钥或 SSH agent 免密登录（先用系统 SSH 核对主机指纹，并确保该用户名可非交互登录）；填写密码时，Windows 后端用 paramiko、Linux/macOS 后端用 sshpass 直接密码登录。本机服务读取已知主机记录。自定义私钥可先加入 SSH agent。需要固定本次操作目标时可用 `python3 backend/server.py --robot 主机名 --user 用户名` 启动（Windows 为 `python backend/server_win.py --robot 主机名 --user 用户名`）。
 
 新建工程，依次插入「低头」「等待 500 ms」「头部回正」。点击「运行」后，本机用共享编译器重新校验工程，再通过同一 SSH 通道把当前主链的脚本上传到机器人账户下的 `~/.local/share/robanstudio/`。机器人端加载 `/opt/ros/kinetic/setup.bash` 和 `~/robot_ros_application/catkin_ws/devel/setup.bash`，使用 `/usr/bin/python` 执行。页面显示机器人最近上报的积木，连接窗口中可展开「机器人输出」。短于状态轮询间隔的积木可能一闪而过或未显示高亮。
 

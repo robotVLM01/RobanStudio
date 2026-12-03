@@ -53,5 +53,22 @@ class ServiceTests(unittest.TestCase):
         robot.stop.assert_called_once_with("new-task")
 
 
+    def test_connect_passes_password_to_transport(self):
+        calls = []
+        def factory(host, user, port, password=None):
+            calls.append((host, user, port, password))
+            robot = Mock()
+            robot.status.return_value = {"connected": False, "state": "idle", "jobId": None}
+            return robot
+        studio = Studio(None, robot_factory=factory)
+        studio.command("connect", {"host": "10.0.0.5", "user": "lemon", "port": 22, "password": "softdev"})
+        self.assertEqual(calls, [("10.0.0.5", "lemon", 22, "softdev")])
+
+    def test_connect_rejects_extra_fields(self):
+        studio = Studio(None, robot_factory=lambda *a, **k: Mock())
+        with self.assertRaises(ValueError):
+            studio.command("connect", {"host": "10.0.0.5", "user": "lemon", "port": 22, "token": "x"})
+
+
 if __name__ == "__main__":
     unittest.main()
