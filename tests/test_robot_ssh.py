@@ -34,7 +34,7 @@ class SSHRunTests(unittest.TestCase):
                 return subprocess.CompletedProcess(argv, 255, stdout=b'', stderr=b'simulated link loss')
             interpreter, option, helper, op = shlex.split(argv[-1])
             self.assertEqual((interpreter, option), ('/usr/bin/python', '-c'))
-            helper = helper.replace('source /opt/ros/kinetic/setup.bash && source "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" && exec /usr/bin/python',
+            helper = helper.replace('if [ -f /opt/ros/noetic/setup.bash ]; then . /opt/ros/noetic/setup.bash; elif [ -f /opt/ros/kinetic/setup.bash ]; then . /opt/ros/kinetic/setup.bash; fi && . "$HOME/robot_ros_application/catkin_ws/devel/setup.bash" && exec /usr/bin/python',
                                     'exec ' + shlex.quote(sys.executable))
             helper = helper.replace("'/proc/sys/kernel/random/boot_id'", repr(str(Path(self.home.name) / 'boot_id')))
             env = dict(os.environ, HOME=self.home.name)

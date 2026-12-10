@@ -91,7 +91,8 @@
       <label>SSH 用户<input id="robot-user" type="text" required spellcheck="false" autocomplete="off" placeholder="机器人上的用户名"></label>
       <label>端口<input id="robot-port" type="number" required min="1" max="65535" step="1" value="22"></label>
     </div>
-    <p class="robot-note">使用本机的 SSH 密钥或 SSH agent 登录。首次连接时，请先在终端核对并接受机器人的主机指纹。</p>
+    <label>SSH 密码<input id="robot-password" type="password" autocomplete="current-password" placeholder="留空则使用 SSH 密钥"></label>
+    <p class="robot-note">填写密码可直接登录（Windows 后端 server_win.py 支持）；留空则使用本机的 SSH 密钥或 SSH agent。首次连接时，请先在终端核对并接受机器人的主机指纹。</p>
     <p id="robot-connection-status" role="status"></p>
     <details id="robot-log" hidden><summary>机器人输出</summary><pre id="robot-log-lines"></pre></details>
     <button id="robot-connect" type="submit">连接机器人</button>

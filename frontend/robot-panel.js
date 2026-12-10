@@ -11,7 +11,7 @@
     const el = name => document.getElementById("robot-" + name);
     const offline = location.protocol === "file:";
     const dialog = el("dialog");
-    const host = el("host"), user = el("user"), port = el("port");
+    const host = el("host"), user = el("user"), port = el("port"), password = el("password");
     let status = null, pending = "", available = false, actionError = "", requestId = 0;
     let projectRef = null, projectHash = null, pollTimer;
     let targetEdited = false;
@@ -63,7 +63,7 @@
       const needsHelp = offline || !available;
       el("form").hidden = needsHelp;
       el("service-help").hidden = !needsHelp;
-      host.disabled = user.disabled = port.disabled = locked;
+      host.disabled = user.disabled = port.disabled = password.disabled = locked;
       const canConnect = available && !pending && (!active || state === "unknown") && state !== "connecting";
       el("connect").disabled = !canConnect;
       display(el("connect"), status?.connected || state === "unknown" ? "重新连接" : "连接机器人");
@@ -163,7 +163,7 @@
     el("form").onsubmit = event => {
       event.preventDefault();
       if (el("connect").disabled) return;
-      command("connect", status.targetLocked || status.state === "unknown" ? {} : {host:host.value.trim(), user:user.value.trim(), port:Number(port.value)});
+      command("connect", status.targetLocked || status.state === "unknown" ? {} : {host:host.value.trim(), user:user.value.trim(), port:Number(port.value), password:password.value});
     };
     el("run").onclick = () => {
       if (el("run").disabled) return;

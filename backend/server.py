@@ -11,7 +11,8 @@ from urllib.parse import urlsplit
 
 from import_action import describe_course_group, extract_course_action
 from llm import GenerationError, ModelSettings, generate_module
-from robot_ssh import RobotSSH, target_fields
+from robot_common import target_fields
+from robot_ssh import RobotSSH
 
 
 BACKEND = Path(__file__).resolve().parent
@@ -98,15 +99,21 @@ class Studio:
             target, robot = self.target
             if action == "connect":
                 if body:
-                    if set(body) != {"host", "user", "port"}:
-                        raise ValueError("连接需要机器人地址、用户名及 SSH 端口")
+                    required = {"host", "user", "port"}
+                    if not required.issubset(body) or not set(body) <= required | {"password"}:
+                        raise ValueError("连接需要机器人地址、用户名、SSH 端口，可选密码")
+                    password = body.get("password") or None
+                    if password is not None and not isinstance(password, str):
+                        raise ValueError("密码必须是字符串")
                     new_target = target_fields(body["host"], body["user"], body["port"])
-                    if new_target != target:
-                        if self.locked:
+                    same_target = new_target == target
+                    same_password = robot is not None and password == getattr(robot, "password", None)
+                    if not (same_target and same_password):
+                        if not same_target and self.locked:
                             raise Conflict("启动参数已指定目标机器人")
                         if robot and robot.status()["state"] in ACTIVE:
                             raise Conflict("请先在当前机器人上确认任务已结束")
-                        new_robot = self.factory(*new_target)
+                        new_robot = self.factory(*new_target, password=password)
                         if robot:
                             robot.close()
                         self.target = new_target, new_robot
@@ -235,8 +242,8 @@ class Handler(BaseHTTPRequestHandler):
             super().log_request(code, size)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+def run_server(robot_factory=RobotSSH, description=None):
+    parser = argparse.ArgumentParser(description=description or __doc__)
     parser.add_argument("--port", type=int, default=8765, help="本机网页端口")
     parser.add_argument("--robot", help="固定目标机器人的地址")
     parser.add_argument("--user", help="固定目标的 SSH 用户名")
@@ -249,7 +256,7 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        server.studio = Studio(target)
+        server.studio = Studio(target, robot_factory=robot_factory)
         print(f"RobanStudio  http://127.0.0.1:{server.server_port}", flush=True)
         try:
             server.serve_forever()
@@ -257,6 +264,10 @@ def main():
             pass
         finally:
             server.studio.close()
+
+
+def main():
+    run_server()
 
 
 if __name__ == "__main__":
