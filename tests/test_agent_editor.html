@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><title>MyBlock Agent regression</title>
+<div id="host"></div><pre id="result">Running</pre>
+<button id="toggle-model-settings">模型设置</button>
+<section id="model-settings-panel" hidden><h2 tabindex="-1">模型设置</h2><div id="model-settings-content"></div></section>
+<script src="../frontend/python-guard.js"></script><script src="../frontend/core.js"></script>
+<script src="../frontend/modules.js"></script>
+<script>
+"use strict";
+(async () => {
+  const host = document.getElementById("host");
+  const output = document.getElementById("result");
+  const first = "def pause_briefly(robot):\n    robot.wait_ms(200)";
+  const second = first.replace("200", "500");
+  const task = "等待 200 毫秒";
+  const actions = [];
+  const endpoint = "/api/modules/generate/stream";
+  const requests = [];
+  const replies = [];
+  const metadata = {entrypoint:"pause_briefly", uses:["wait_ms"], actionIds:[]};
+  const draft = source => ({kind:"python", source, ...metadata});
+  const json = (value, status=200) => new Response(JSON.stringify(value), {status, headers:{"Content-Type":"application/json"}});
+  const encode = events => new TextEncoder().encode(events.map(event => JSON.stringify(event)).join("\n") + "\n");
+  function stream(events) {
+    const bytes = encode(events);
+    // Split a multibyte message at arbitrary byte boundaries.
+    const body = new ReadableStream({start(controller) {
+      for (let i = 0; i < bytes.length; i += 7) controller.enqueue(bytes.slice(i, i + 7));
+      controller.close();
+    }});
+    return new Response(body, {headers:{"Content-Type":"application/x-ndjson; charset=utf-8"}});
+  }
+  const running = {type:"step", phase:"generate", state:"running", message:"等待模型响应"};
+  const success = source => stream([running, {...running,state:"done",message:"已收到源码"}, {type:"result",draft:draft(source)}]);
+  window.fetch = async (url, options) => {
+    requests.push({url, body:JSON.parse(options.body)});
+    if (url === "/api/modules/validate") return json(metadata);
+    const reply = replies.shift();
+    if (!reply) throw new Error("Unexpected request " + url);
+    return reply;
+  };
+  const assert = (condition, note) => { if (!condition) throw new Error(note); };
+  const click = label => {
+    const button = Array.from(host.querySelectorAll("button")).find(b => b.textContent === label && !b.closest("[hidden]"));
+    assert(button && !button.disabled, "Unavailable button " + label);
+    button.click();
+  };
+  const setText = (control, value) => {
+    control.value = value;
+    control.dispatchEvent(new Event("input", {bubbles:true}));
+  };
+  const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+  let saved, closed = false;
+  const view = window.RobanModules.openCode({host, id:"module-1", actionOptions:actions, localService:true,
+    onSave(value) { saved = value; }, onClose() { closed = true; }});
+  const intent = host.querySelector(".agent-intent");
+  const source = host.querySelector("#myblock-source");
+  const original = source.value;
+  async function send(prompt, ...responses) {
+    setText(intent, prompt);
+    replies.push(...responses);
+    click("发送");
+    if (responses[0] instanceof Promise) await tick();
+    else for (let i = 0; !host.querySelector(".agent-stop").hidden && i < 100; i++) await tick();
+  }
+  try {
+    await send(task, success(first));
+    assert(view.isDirty() && source.value === original, "draft must stay separate until accepted");
+    assert(host.querySelector(".agent-activity ol").children.length === 1, "updates merge into their step");
+    assert(host.querySelector(".agent-activity ol").textContent.includes("完成"), "real event label");
+    await send("再改一下", stream([running,{type:"error",message:"供应商暂时不可用"}]));
+    assert(intent.value === "再改一下" && host.innerText.includes("供应商暂时不可用"), "failed request recoverable");
+    assert(host.querySelector("li[data-state=error]"), "failed step labelled");
+    assert(requests.length === 2, "ordinary errors must not resend");
+    await send("改为 500 毫秒", success(second));
+    let sent = requests.at(-1);
+    assert(sent.url === endpoint && sent.body.currentSource === first, "follow up continues latest proposal");
+    assert(JSON.stringify(sent.body.history) === JSON.stringify([{request:task}]), "failed turns do not pollute history");
+    assert(host.querySelector(".diff-remove code").textContent.includes("200"), "deleted line shown");
+    assert(host.querySelector(".diff-add code").textContent.includes("500"), "added line shown");
+
+    let release;
+    await send("等待中的请求", new Promise(resolve => { release = resolve; }));
+    click("停止");
+    release(success(first));
+    await tick();
+    assert(intent.value === "等待中的请求" && host.querySelectorAll(".agent-result:not(:empty)").length === 2,
+      "stale cancelled responses must not add a proposal");
+    setText(intent, "");
+    click("采用草稿");
+    assert(source.value === second, "latest draft adopted");
+    click("Agent 对话");
+    await send("兼容旧服务", json({}, 404), json(draft(second)));
+    sent = requests.at(-1);
+    assert(sent.url === "/api/modules/generate" && sent.body.currentSource === second && !("history" in sent.body),
+      "legacy route receives compatible shape");
+    click("模块源码");
+    setText(source, first);
+    click("Agent 对话");
+    window.confirm = () => false;
+    click("采用草稿");
+    assert(source.value === first && host.querySelector(".agent-draft-actions"), "manual edits protected");
+    click("放弃草稿");
+    click("模块源码");
+    click("保存并插入画布");
+    await tick();
+    assert(closed && saved.source === first && saved.name === metadata.entrypoint, "validated version saved");
+    view.dispose();
+    const restored = window.RobanModules.openCode({host, id:"module-1", original:saved, actionOptions:actions, localService:true});
+    assert(!restored.isDirty() && host.querySelectorAll(".agent-turn").length === 5, "saved transcript restored clean");
+    assert(host.querySelector(".agent-draft-state") && host.innerText.includes("已采用"), "review outcome restored");
+    restored.dispose();
+    const foreign = window.RobanModules.openCode({host, id:"module-1", original:{...saved,source:second}, actionOptions:actions, localService:true});
+    assert(!host.querySelector(".agent-turn"), "different source under same id must not inherit the transcript");
+    foreign.dispose();
+    const toggle = document.querySelector("#toggle-model-settings");
+    const panel = document.querySelector("#model-settings-panel");
+    const settings = window.RobanModules.mountSettings(toggle, panel, false);
+    const offline = window.RobanModules.openCode({host, id:"off", actionOptions:[], localService:false});
+    click("设置模型");
+    assert(!panel.hidden && !host.querySelector(".agent-intent").disabled, "static mode offers a working model form");
+    const base = panel.querySelector('input[type="url"]');
+    const model = panel.querySelector('input[list]');
+    const key = panel.querySelector('input[type="password"]');
+    const sentinel = "test-only-direct-key";
+    setText(base, "https://fixture.invalid/v1");
+    setText(model, "my-custom-model");
+    setText(key, sentinel);
+    panel.querySelector("form").requestSubmit();
+    await tick();
+    assert(!key.value && !key.required && panel.innerText.includes("页面生效"), "browser settings update");
+    settings.close();
+    let providerCalls = 0;
+    window.fetch = async (url, options) => {
+      assert(url === "https://fixture.invalid/v1/chat/completions" &&
+        options.credentials === "omit" && options.redirect === "error", "request uses exact configured endpoint");
+      assert(options.headers.Authorization === "Bearer " + sentinel, "configured credential used");
+      const request = JSON.parse(options.body);
+      assert(request.model === "my-custom-model" && request.messages[0].content === window.RobanAuthoring.systemPrompt,
+        "configured model and shared robot constraints used");
+      const prompt = JSON.parse(request.messages[1].content);
+      assert(prompt.description === task && prompt.joint_degree_ranges && prompt.python_api, "actual robot reference sent");
+      providerCalls++;
+      return json({choices:[{finish_reason:"stop",message:{content:JSON.stringify({kind:"python",source:first})}}]});
+    };
+    setText(host.querySelector(".agent-intent"), task);
+    click("发送");
+    for (let i = 0; !host.querySelector(".agent-stop").hidden && i < 100; i++) await tick();
+    assert(providerCalls === 1 && host.innerText.includes("未进行 Python AST 校验"), "direct request yields an unvalidated draft");
+    click("采用草稿");
+    assert(host.querySelector("#myblock-source").value === first && host.querySelector(".myblock-actions").hidden,
+      "reviewed browser source can be edited and copied without inserting an unvalidated block");
+    assert(!JSON.stringify(localStorage).includes(sentinel) && !JSON.stringify(sessionStorage).includes(sentinel),
+      "key remains in memory");
+    toggle.click();
+    setText(base, "https://different.invalid/v1");
+    assert(!key.value && key.required && !panel.querySelector("form").checkValidity(), "a new endpoint needs a new key");
+    settings.close();
+    offline.dispose();
+    output.textContent = "PASS";
+  } catch (error) {
+    output.textContent = "FAIL " + error.stack;
+  }
+})();
+</script></html>

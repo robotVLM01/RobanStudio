@@ -71,7 +71,7 @@ def validate_module(body):
 
 @lru_cache(maxsize=1)
 def authoring_reference():
-    return run_compiler("check-python.cjs", None, "--capabilities")
+    return run_compiler("check-python.cjs", None, "--authoring")
 
 
 class Studio:
@@ -166,6 +166,34 @@ class Handler(BaseHTTPRequestHandler):
     def json_reply(self, status, body):
         self.reply(status, json.dumps(body).encode("utf-8"), "application/json; charset=utf-8")
 
+    def stream_module(self, body):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+        def send(event):
+            line = json.dumps(event, ensure_ascii=False) + "\n"
+            self.wfile.write(line.encode("utf-8"))
+            self.wfile.flush()
+
+        try:
+            draft = generate_module(body, self.server.studio.model_settings, validate_module, authoring_reference, send)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except (GenerationError, ValueError, RecursionError, RuntimeError, OSError) as error:
+            final = {"type": "error", "message": str(error)}
+        else:
+            final = {"type": "result", "draft": draft}
+        try:
+            send(final)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
     def local_request(self, writing=False):
         port = self.server.server_port
         hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
@@ -196,7 +224,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local_request(writing=True):
             return
         if self.path not in {"/api/connect", "/api/run", "/api/stop", "/api/import-action",
-                             "/api/modules/validate", "/api/modules/generate", "/api/model-settings"}:
+                             "/api/modules/validate", "/api/modules/generate", "/api/modules/generate/stream",
+                             "/api/model-settings"}:
             self.json_reply(404, {"error": "没有这个操作"})
             return
         if self.headers.get_content_type() != "application/json":
@@ -212,6 +241,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("请求必须是 JSON 对象")
             if self.path == "/api/modules/validate":
                 status = validate_module(body)
+            elif self.path == "/api/modules/generate/stream":
+                self.stream_module(body)
+                return
             elif self.path == "/api/model-settings":
                 status = self.server.studio.model_settings.update(body)
             elif self.path == "/api/modules/generate":

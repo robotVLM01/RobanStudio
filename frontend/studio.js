@@ -18,6 +18,10 @@
     copy:'<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V3H3v13h5"/>',sliders:'<path d="M4 7h7m4 0h5M4 17h3m4 0h9"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
     grip:'<path d="M8 5h.1m7 0h.1M8 12h.1m7 0h.1M8 19h.1m7 0h.1" stroke-width="3.2"/>',edit:'<path d="m4 16-1 5 5-1L21 7l-4-4L4 16Zm10-10 4 4"/>',trash:'<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>'
   };
+  iconPaths.chevron = '<path d="m7 10 5 5 5-5"/>';
+  iconPaths.spark = '<path d="m11 3 2.1 5.9L19 11l-5.9 2.1L11 19l-2.1-5.9L3 11l5.9-2.1zM19 2v4m-2-2h4"/>';
+  iconPaths.stop = '<rect x="6" y="6" width="12" height="12" rx="2"/>';
+  iconPaths.collapse = '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16m-7-11 3 3-3 3"/>';
   iconPaths.call_module = iconPaths.workflow;
   iconPaths.repeat = '<path d="M4 9a8 8 0 1 1 0 6M4 4v5h5"/>';
   iconPaths.if_bool = iconPaths.sliders;
@@ -49,13 +53,50 @@
   catch {loadIssue="上次的本地工程未能读取，已打开示例。";}
   let selected=project.nodes.find(n=>n.type==="move_joint" || n.type==="call_module")?.id || project.nodes[0].id;
   let shelfTab="groups", outputTab="code", result=null, toastTimer, scrollCode=true, draggedAction=null;
-  let codeEditor=null, projectIdentity=Symbol(), groupSearch="";
+  let codeEditor=null, projectIdentity=Symbol();
+  const shelfQueries={groups:"",actions:"",modules:""};
   const past=[], future=[];
+  const workspace=document.querySelector(".workspace");
+  const compact=window.matchMedia("(max-width:820px)");
+  const viewButtons=document.querySelectorAll(".workspace-switcher [data-view]");
+  function showView(view) {
+    if(view!=="inspector" && !$("model-settings-panel").hidden)settingsView.close(false);
+    workspace.dataset.view=view;
+    for(const button of viewButtons) button.setAttribute("aria-pressed",String(button.dataset.view===view));
+  }
+  for(const button of viewButtons) button.onclick=()=>showView(button.dataset.view);
+
+  // Tab lists share arrow-key navigation and keep a single tab stop per list.
+  for(const list of document.querySelectorAll('[role="tablist"]')){
+    list.addEventListener("keydown",event=>{
+      const tabs=Array.from(list.querySelectorAll('[role="tab"]'));
+      const index=tabs.indexOf(event.target);
+      if(index<0 || event.altKey || event.ctrlKey || event.metaKey)return;
+      const targets={ArrowLeft:(index+tabs.length-1)%tabs.length,ArrowRight:(index+1)%tabs.length,Home:0,End:tabs.length-1};
+      if(!Object.hasOwn(targets,event.key))return;
+      event.preventDefault();
+      const target=tabs[targets[event.key]];
+      target.click();
+      target.focus();
+    });
+  }
+  function markTab(tab,active) {
+    tab.classList.toggle("active",active);
+    tab.setAttribute("aria-selected",String(active));
+    tab.tabIndex=active?0:-1;
+  }
+  const projectMenu=$("project-menu");
+  document.addEventListener("click",event=>{
+    if(projectMenu.open && (!projectMenu.contains(event.target) || event.target.closest(".project-menu-list button")))projectMenu.open=false;
+  });
+  projectMenu.addEventListener("keydown",event=>{
+    if(event.key!=="Escape" || !projectMenu.open)return;
+    event.preventDefault();
+    projectMenu.open=false;
+    projectMenu.querySelector("summary").focus();
+  });
   const graph=window.RobanGraph.mount($("canvas"),{
-    onSelect(id){
-      showCodePanel(false);
-      if(id!==selected && node(id)){selected=id;graph.render(project,selected);inspector();}
-    },
+    onSelect:selectBlock,
     onMove(id,x,y){change(p=>Object.assign(p.nodes.find(n=>n.id===id),{x,y}),{fields:false});},
     onConnect(from,to){
       if(project.edges.some(e=>e.from===from&&e.to===to))return;
@@ -63,14 +104,23 @@
     },
     onDisconnect(from,to){change(p=>{p.edges=p.edges.filter(e=>!(e.from===from&&e.to===to));});},
     onAdd(type,x,y){const source=draggedAction;draggedAction=null;add(type,x,y,source);},
-    onEdit(id){const n=node(id);if(!n)return;selected=id;showCodePanel(false);inspector();if(n.type==="call_action")openAction(n.params.action_id);else if(n.type==="call_module")openModule(n.params.module_id);else $("fields").querySelector("select,input")?.focus();},
+    onEdit(id){const n=node(id);if(!n)return;selectBlock(id);if(n.type==="call_action")openAction(n.params.action_id);else if(n.type==="call_module")openModule(n.params.module_id);else {showView("inspector");($("fields").querySelector("select,input") || $("inspector-heading")).focus();}},
     onZoom(percent){$("zoom-level").textContent=Math.round(percent)+"%";}
   });
+  function selectBlock(id){
+    if(!node(id))return;
+    showCodePanel(false);
+    if(selected===id)return;
+    selected=id;
+    graph.render(project,selected);
+    inspector();
+    updateSequenceSelection();
+  }
   function node(id=selected){return project.nodes.find(n=>n.id===id);}
   function toast(message,error=false){clearTimeout(toastTimer);const el=$("toast");el.hidden=false;el.classList.toggle("error",error);el.textContent=message;toastTimer=setTimeout(()=>{el.hidden=true;},3400);}
   function persist(){
     try{localStorage.setItem(storageKey,JSON.stringify(project));$("save-status").textContent="已保存在此浏览器";$("save-dot").classList.remove("error");}
-    catch{$("save-status").textContent="浏览器未能保存 · 可另存工程";$("save-dot").classList.add("error");}
+    catch{$("save-status").textContent="浏览器未能保存 · 请下载工程文件";$("save-dot").classList.add("error");}
   }
   function saveHistory() {past.push({project,selected,projectIdentity});if(past.length>50)past.shift();future.length=0;}
   function change(edit, options={}) {
@@ -131,7 +181,11 @@
       }else params=defaultParams(type,actionId);
       insertBlock(p,id,type,params,loose?{x,y}:null);
     },{select:id,fit:!loose});
-    if(added)showCodePanel(false);
+    if(added){
+      showCodePanel(false);
+      showView("canvas");
+      if(!loose)document.querySelector(".rg-selected .rg-card-body")?.focus({preventScroll:true});
+    }
     if(loose && added)toast("已放置积木，连接端口即可加入程序");
   }
   function insertBlock(p,id,type,params,position){
@@ -182,12 +236,15 @@
     }});
   }
   function showCodePanel(visible) {
+    workspace.classList.toggle("is-authoring",visible);
     $("inspector").classList.toggle("is-code",visible);
+    const settingsOpen=!$("model-settings-panel").hidden;
+    $("inspector-view-name").textContent=settingsOpen?"设置":visible?"构建器":"属性";
     $("fields").hidden=visible;
     $("myblock-editor").hidden=!visible;
-    $("back-to-properties").hidden=!visible;
-    $("inspector-heading").textContent=visible?"MyBlock 代码":"积木属性";
-    $("new-myblock")?.setAttribute("aria-expanded",String(visible && !codeEditor?.original));
+    document.querySelector(".inspector-actions").hidden=!visible;
+    $("inspector-heading").textContent=visible?"MyBlock 构建器":"积木属性";
+    $("new-myblock").setAttribute("aria-expanded",String(visible && !settingsOpen));
   }
   function canDiscardCode() {
     return !codeEditor?.view.isDirty() || window.confirm("放弃当前 MyBlock 未保存的修改？");
@@ -198,21 +255,24 @@
     showCodePanel(false);
   }
   function focusCodeEditor(ai=false) {
+    if(!$("model-settings-panel").hidden)settingsView.close(false);
     showCodePanel(true);
+    showView("inspector");
     if(ai)codeEditor.view.focusAI();
     else codeEditor.view.focus();
-    if(window.matchMedia("(max-width:820px)").matches)$("inspector").scrollIntoView({block:"start"});
+
   }
   $("back-to-properties").onclick=()=>{
     showCodePanel(false);
-    $("inspector-heading").focus({preventScroll:true});
+    showView("canvas");
+    $("new-myblock").focus({preventScroll:true});
   };
   function openModule(moduleId, capture, mode="steps") {
     const original=project.modules.find(m=>m.id===moduleId);
     const ai=mode==="ai";
     const editCode=mode!=="steps" || original?.kind==="python";
     if(editCode && codeEditor){
-      if((ai && !$("myblock-editor").hidden) || JSON.stringify(original)===JSON.stringify(codeEditor.original)){
+      if(JSON.stringify(original)===JSON.stringify(codeEditor.original)){
         focusCodeEditor(ai);return;
       }
       if(!canDiscardCode())return;
@@ -269,43 +329,101 @@
     if(editCode){
       const view=window.RobanModules.openCode({...options,ai,host:$("myblock-editor"),onClose(){
         closeCodeEditor();
-        $("inspector-heading").focus({preventScroll:true});
+        showView("canvas");
+        (compact.matches ? $("new-myblock") : $("inspector-heading")).focus({preventScroll:true});
       }});
       codeEditor={original,view};
       focusCodeEditor(ai);
     }else window.RobanModules.open(options);
   }
+  $("new-myblock").onclick=()=>{
+    if(codeEditor)focusCodeEditor();
+    else openModule(null,null,"ai");
+  };
+  $("fresh-myblock").onclick=()=>{
+    if(!canDiscardCode())return;
+    closeCodeEditor();
+    openModule(null,null,"ai");
+  };
   function needsFunction(step) {
     return step.type==="source_module" && !step.params.module_id && !window.RobanSources.get(step.params.ref);
   }
-  function shelf() {
-    const el=$("shelf");el.replaceChildren();
-    for(const tab of ["groups","blocks","actions","modules"]){
-      $("tab-"+tab).classList.toggle("active",shelfTab===tab);
-      $("tab-"+tab).setAttribute("aria-pressed",String(shelfTab===tab));
+  function addShelfSearch(toolbar,controls,list,tab){
+    const name={groups:"动作组",actions:"轨迹",modules:"模块"}[tab];
+    const field=document.createElement("input");
+    field.type="search";field.className="course-search";field.placeholder="搜索"+name;
+    field.setAttribute("aria-label",tab==="groups"?"按名称或源文件搜索动作组":"按名称搜索"+name);
+    field.value=shelfQueries[tab];
+    if(tab==="groups")controls.prepend(field);else toolbar.prepend(field);
+
+    const status=document.createElement("p");
+    status.className="search-count";status.setAttribute("role","status");toolbar.append(status);
+    const clear=document.createElement("button");
+    clear.type="button";clear.className="clear-search";clear.textContent="清除搜索";
+    list.append(clear);
+    function filter(){
+      shelfQueries[tab]=field.value;
+      const query=field.value.trim().toLowerCase();
+      let matches=0;
+      for(const section of list.querySelectorAll(".shelf-group")){
+        let visible=0;
+        for(const entry of section.querySelectorAll("[data-search]")){
+          entry.hidden=!entry.dataset.search.includes(query);
+          if(!entry.hidden)visible++;
+        }
+        section.hidden=visible===0;
+        matches+=visible;
+      }
+      status.textContent=!query?"":matches?"找到 "+matches+" 项":"没有匹配的"+name;
+      clear.hidden=!query || matches>0;
     }
-    function group(label){const g=document.createElement("div");g.className="shelf-group";g.innerHTML="<h3>"+esc(label)+"</h3>";el.append(g);return g;}
+    field.oninput=()=>{filter();list.scrollTop=0;};
+    clear.onclick=()=>{field.value="";filter();list.scrollTop=0;field.focus();};
+    filter();
+  }
+  function shelf() {
+    const el=$("shelf");
+    const previousList=el.querySelector(".shelf-results");
+    const scroll=el.dataset.tab===shelfTab ? previousList?.scrollTop || 0 : 0;
+    el.dataset.tab=shelfTab;
+    const list=document.createElement("div");list.className="shelf-results";
+    const toolbar=document.createElement("div");toolbar.className="shelf-tools";
+    const controls=document.createElement("div");controls.className="shelf-controls";
+    toolbar.append(controls);
+    el.replaceChildren(list);
+    if(shelfTab!=="blocks")el.prepend(toolbar);
+    for(const tab of ["groups","blocks","actions","modules"]){
+      markTab($("tab-"+tab),shelfTab===tab);
+    }
+    el.setAttribute("aria-labelledby","tab-"+shelfTab);
+    function group(label){const g=document.createElement("div");g.className="shelf-group";g.innerHTML="<h3>"+esc(label)+"</h3>";list.append(g);return g;}
     function draggable(btn,type,source){btn.draggable=true;btn.addEventListener("dragstart",e=>{draggedAction=source||null;e.dataTransfer.setData("application/x-roban-block",type);e.dataTransfer.effectAllowed="copy";});btn.addEventListener("dragend",()=>{draggedAction=null;});}
     if(shelfTab==="groups"){
-      const controls=document.createElement("div");controls.className="shelf-controls";el.append(controls);
+      controls.classList.add("group-filter-bar");
       const load=document.createElement("button");
-      load.className="fullbtn";load.innerHTML=icon("folder")+"导入动作组";
+      load.className="fullbtn";load.innerHTML=icon("folder")+"导入";
+      load.title="导入动作组";load.setAttribute("aria-label",load.title);
       load.onclick=()=>chooseActionFile("groups");controls.append(load);
-      const tip=document.createElement("p");tip.className="hint";
-      tip.textContent="单击插入画布，双击积木可编辑步骤。";controls.append(tip);
-      const search=document.createElement("input");
-      search.type="search";search.className="course-search";search.placeholder="搜索名称或源文件";
-      search.setAttribute("aria-label","搜索动作组");search.value=groupSearch;controls.append(search);
-      const definitions=new Map(project.modules.filter(m=>m.courseId && m.kind!=="python").map(m=>[m.courseId,m]));
-      const builtins=new Set(window.RobanCourseGroups.sections.flatMap(s=>s.entries.map(g=>g.courseId)));
-      const imported=[...definitions.values()].filter(m=>!builtins.has(m.courseId));
-      const sections=[{label:"工程动作组",entries:imported}, ...window.RobanCourseGroups.sections];
+      const projectGroups=project.modules.filter(m=>m.courseId && m.kind!=="python");
+      const byCourse=new Map();
+      for(const module of projectGroups){
+        if(!byCourse.has(module.courseId))byCourse.set(module.courseId,[]);
+        byCourse.get(module.courseId).push(module);
+      }
+      const courses=window.RobanCourseGroups.sections;
+      const builtins=new Set(courses.flatMap(section=>section.entries.map(entry=>entry.courseId)));
+      const sections=[{label:"工程动作组",entries:projectGroups.filter(m=>!builtins.has(m.courseId))}];
+      for(const {label,entries} of courses){
+        sections.push({label,entries:entries.flatMap(template=>byCourse.get(template.courseId) || [template])});
+      }
       for(const {label,entries} of sections){
         if(!entries.length)continue;
         const section=group(label);section.classList.add("action-group");
         for(const entry of entries){
-          const saved=definitions.get(entry.courseId);
-          const name=saved?.name || entry.name;
+          const saved=entry.nodes ? entry : null;
+          const name=entry.name;
+          const sameName=saved && byCourse.get(entry.courseId).some(m=>m!==saved && m.name===name);
+          const displayName=sameName ? name+"（"+saved.id+"）" : name;
           const steps=saved ? saved.nodes.filter(n=>n.type!=="start") : entry.steps;
           const modules=steps.filter(n=>n.type==="source_module");
           const pending=modules.some(needsFunction);
@@ -314,116 +432,118 @@
           const source=saved ? {moduleId:saved.id} : {courseGroup:entry};
           const button=document.createElement("button");
           button.className="tool-item";
-          button.setAttribute("aria-label","插入动作组 "+name);
+          button.setAttribute("aria-label","插入动作组 "+displayName);
           button.title=(saved?.source || entry.source || name)+" · "+count+" 步"+(pending?"。源码已保存，可在「模块实现」中选择执行函数。":"");
-          button.innerHTML=badge("call_module")+'<span class="library-caption"><span>'+esc(name)+
+          button.innerHTML=badge("call_module")+'<span class="library-caption"><span>'+esc(displayName)+
             '</span><small'+(pending?' class="needs-function"':'')+'>'+detail+'</small></span><span class="grip">'+icon("grip")+'</span>';
-          button.dataset.search=(name+" "+(saved?.source || entry.source || "")).toLowerCase();
+          button.dataset.search=(displayName+" "+(saved?.source || entry.source || "")).toLowerCase();
           button.onclick=()=>add("call_module",undefined,undefined,source);
-          draggable(button,"call_module",source);section.append(button);
+          draggable(button,"call_module",source);
+          if(saved){
+            const row=document.createElement("div");row.className="library-row saved-group";
+            row.dataset.search=button.dataset.search;delete button.dataset.search;
+            button.className="library-main";
+            button.querySelector(".grip").remove();
+            row.append(button,...moduleControls(saved,displayName));section.append(row);
+          }else section.append(button);
         }
       }
-      const empty=document.createElement("p");empty.className="field-note";empty.textContent="没有匹配的动作组";el.append(empty);
-      function filterGroups(){
-        groupSearch=search.value;
-        const query=groupSearch.trim().toLowerCase();
-        let matches=0;
-        for(const section of el.querySelectorAll(".action-group")){
-          let count=0;
-          for(const button of section.querySelectorAll("[data-search]")){
-            button.hidden=!button.dataset.search.includes(query);
-            if(!button.hidden)count++;
-          }
-          section.hidden=!count;matches+=count;
-        }
-        empty.hidden=matches>0;
-      }
-      search.oninput=filterGroups;filterGroups();
     }else if(shelfTab==="blocks"){
-      for(const [label,types] of [["运动",["move_joint","pose"]],["流程控制",["wait","repeat"]],["感知",["if_bool"]],["关节轨迹",["call_action"]]]){
+      for(const [label,types] of [["运动",["move_joint","pose"]],["流程控制",["wait","repeat"]],["感知",["if_bool"]]]){
         const g=group(label);
         for(const type of types){const b=document.createElement("button");b.className="tool-item";b.innerHTML=badge(type)+TYPES[type]+'<span class="grip">'+icon("grip")+'</span>';
           b.setAttribute("aria-label","插入"+TYPES[type]);b.title="在选中积木之后插入，或拖到画布";b.onclick=()=>add(type);draggable(b,type);g.append(b);}
       }
-      const tip=document.createElement("p");tip.className="hint";tip.textContent="点击插入到选中块之后，或拖到画布自由连接。";el.append(tip);
+
     }else if(shelfTab==="actions"){
       for(const {label,entries} of actionLibrary.groups(project.actions,{showCourse:false})){
         const section=group(label);section.classList.add("action-group");
         for(const choice of entries){
           const {action,actionId}=choice, axes=Object.keys(action.tracks).length;
           const row=document.createElement("div");row.className="library-row";
+          row.dataset.search=action.name.toLowerCase();
           const insert=document.createElement("button");insert.className="library-main";
           insert.innerHTML=badge("call_action")+'<span class="library-caption"><span>'+esc(action.name)+'</span><small>'+axes+' 轴</small></span>';
           const builtin=actionLibrary.presets.includes(action);
-          insert.title=builtin ? axes+" 个关节 · "+action.source : "插入动作调用";
-          insert.setAttribute("aria-label",(builtin?"插入预设 ":"插入动作 ")+action.name+"（"+axes+" 个关节）");
+          insert.title=(builtin?"插入预设轨迹 ":"插入轨迹 ")+action.name+" · "+axes+" 个关节"+(action.source?" · "+action.source:"");
+          insert.setAttribute("aria-label",(builtin?"插入预设轨迹 ":"插入轨迹 ")+action.name+"（"+axes+" 个关节）");
           insert.onclick=()=>add("call_action",undefined,undefined,choice);
           draggable(insert,"call_action",choice);
-          const edit=document.createElement("button");edit.className="iconbtn";edit.innerHTML=icon("edit");edit.title="编辑动作";edit.setAttribute("aria-label","编辑动作 "+action.name);
+          const edit=document.createElement("button");edit.className="iconbtn";edit.innerHTML=icon("edit");edit.title="编辑轨迹 "+action.name;edit.setAttribute("aria-label",edit.title);
           edit.onclick=()=>{
             if(actionId)openAction(actionId);
             else editAction({id:uid("action"),name:action.name,tracks:action.tracks});
           };
-          const save=document.createElement("button");save.className="iconbtn";save.innerHTML=icon("download");save.title="导出动作 JSON";save.setAttribute("aria-label","导出动作 "+action.name);
+          const save=document.createElement("button");save.className="iconbtn";save.innerHTML=icon("download");save.title="导出轨迹文件 "+action.name;save.setAttribute("aria-label",save.title);
           save.onclick=()=>download(JSON.stringify(action.tracks,null,2)+"\n",filename(action.name)+".act.json","application/json");
           row.append(insert,edit,save);section.append(row);
         }
       }
-      const b=document.createElement("button");b.className="fullbtn";b.innerHTML=icon("plus")+"新建轨迹";b.onclick=()=>openAction(null);el.append(b);
-      const load=document.createElement("button");load.className="fullbtn";load.innerHTML=icon("folder")+"导入轨迹";load.onclick=()=>chooseActionFile("actions");el.append(load);
-      const note=document.createElement("p");note.className="field-note";
-      note.textContent="此处保存单独使用的关节曲线。课程预设可在「动作组」中展开。";
-      el.append(note);
+      const b=document.createElement("button");b.className="fullbtn";b.innerHTML=icon("plus")+"新建轨迹";b.onclick=()=>openAction(null);
+      const load=document.createElement("button");load.className="fullbtn";load.innerHTML=icon("folder")+"导入轨迹";load.onclick=()=>chooseActionFile("actions");
+      controls.classList.add("shelf-commands");controls.append(b,load);
     }else{
-      const section=group("工程模块");
-      for(const m of project.modules){
-        const row=document.createElement("div");row.className="library-row";
-        const main=document.createElement("button");main.className="library-main";main.title="插入模块 "+m.name;
-        main.innerHTML=badge("call_module")+'<span class="library-caption">'+esc(m.name)+"</span>";
-        const source={moduleId:m.id};
-        main.onclick=()=>add("call_module",undefined,undefined,source);draggable(main,"call_module",source);
-        const edit=document.createElement("button");edit.className="iconbtn";edit.title="编辑模块 "+m.name;
-        edit.setAttribute("aria-label",edit.title);edit.innerHTML=icon("edit");edit.onclick=()=>openModule(m.id);
-        const remove=document.createElement("button");remove.className="iconbtn";remove.title="移除模块 "+m.name;
-        remove.setAttribute("aria-label",remove.title);remove.innerHTML=icon("trash");
-        remove.onclick=()=>{
-          if(project.nodes.some(n=>core.moduleReferences(n).includes(m.id))){
-            toast("请先移除画布上对此模块的所有调用（包括未连接的积木）",true);return;
-          }
-          const owner=project.modules.find(group=>group.nodes?.some(n=>n.type==="source_module" && n.params.module_id===m.id));
-          if(owner){toast("「"+owner.name+"」的模块步骤仍在调用此 MyBlock",true);return;}
-          if(!change(p=>{p.modules=p.modules.filter(item=>item.id!==m.id);}))return;
-          toast("已移除模块，可用撤销恢复");
-        };
-        row.append(main,edit,remove);section.append(row);
-      }
       const hasSteps=result.ordered.some(n=>["wait","move_joint","pose","call_action"].includes(n.type));
-      const tools=[
-        ["AI 编写 MyBlock",()=>openModule(null,null,"ai"),false],
-        ["新建 MyBlock",()=>openModule(null,null,"code"),false],
-        ["新建程序模块",()=>openModule(),false],
-        ["封装主程序片段",()=>window.RobanModules.chooseRange({ordered:result.ordered,selected,actions:project.actions,onChoose:nodes=>openModule(null,nodes)}),!hasSteps]
-      ];
-      for(const [label,handler,disabled] of tools){
-        const b=document.createElement("button");b.className="fullbtn";b.textContent=label;b.disabled=disabled;b.onclick=handler;
-        if(label==="新建 MyBlock"){
-          b.id="new-myblock";b.setAttribute("aria-controls","myblock-editor");
-          b.setAttribute("aria-expanded",String(!$("myblock-editor").hidden && !codeEditor?.original));
+      controls.classList.add("module-commands");
+      const create=document.createElement("button");create.className="fullbtn";create.innerHTML=icon("plus")+"新建积木组合";
+      create.onclick=()=>openModule();controls.append(create);
+      const capture=document.createElement("button");capture.className="fullbtn";capture.innerHTML=icon("blocks")+"封装画布片段";
+      capture.disabled=!hasSteps;
+      capture.title=hasSteps?"选择连续步骤，替换为一个可复用模块":"主程序中需要至少一个可封装的运动、等待或轨迹积木";
+      capture.onclick=()=>window.RobanModules.chooseRange({ordered:result.ordered,selected,actions:project.actions,onChoose:nodes=>openModule(null,nodes)});
+      controls.append(capture);
+      // Course groups are managed at their original entries in the action-group library.
+      const modules=project.modules.filter(module=>!module.courseId || module.kind==="python");
+      if(!modules.length){
+        const empty=document.createElement("p");empty.className="field-note";
+        empty.textContent="此工程还没有自定义模块。可新建积木组合，或使用顶部的 MyBlock 构建器编写 Python 函数。";
+        list.append(empty);
+      }
+      for(const [title,entries] of [["MyBlock",modules.filter(m=>m.kind==="python")],["积木组合",modules.filter(m=>m.kind!=="python")]]){
+        if(!entries.length)continue;
+        const section=group(title);
+        for(const module of entries){
+          const row=document.createElement("div");row.className="library-row";
+          row.dataset.search=module.name.toLowerCase();
+          const main=document.createElement("button");main.className="library-main";main.title="插入 "+module.name;
+          main.setAttribute("aria-label",main.title);
+          main.innerHTML=badge(module.kind==="python"?"code":"call_module")+'<span class="library-caption">'+esc(module.name)+"</span>";
+          const source={moduleId:module.id};
+          main.onclick=()=>add("call_module",undefined,undefined,source);draggable(main,"call_module",source);
+          row.append(main,...moduleControls(module));section.append(row);
         }
-        if(label==="AI 编写 MyBlock"){
-          b.id="ai-myblock";b.setAttribute("aria-controls","myblock-editor");
-        }
-        el.append(b);
       }
     }
+    if(shelfTab!=="blocks" && list.querySelector("[data-search]"))addShelfSearch(toolbar,controls,list,shelfTab);
+    list.scrollTop=scroll;
+  }
+  function moduleControls(module,label=module.name) {
+    const edit=document.createElement("button");edit.className="iconbtn";edit.title="编辑 "+label;
+    edit.setAttribute("aria-label",edit.title);edit.innerHTML=icon("edit");edit.onclick=()=>openModule(module.id);
+    const remove=document.createElement("button");remove.className="iconbtn";remove.title="从工程移除 "+label;
+    remove.setAttribute("aria-label",remove.title);remove.innerHTML=icon("trash");
+    remove.onclick=()=>{
+      const callers=project.nodes.filter(n=>core.moduleReferences(n).includes(module.id));
+      if(callers.length){
+        toast("画布上有 "+callers.length+" 个积木正在使用「"+module.name+"」。请先移除调用或更换目标。",true);
+        return;
+      }
+      const owner=project.modules.find(group=>group.nodes?.some(n=>n.type==="source_module" && n.params.module_id===module.id));
+      if(owner){toast("「"+owner.name+"」的模块步骤仍在调用此 MyBlock",true);return;}
+      if(!change(p=>{p.modules=p.modules.filter(item=>item.id!==module.id);}))return;
+      toast("已从工程移除，可用撤销恢复");
+    };
+    return [edit,remove];
+  }
+  function blockKind(n){
+    const module=n.type==="call_module" && project.modules.find(m=>m.id===n.params.module_id);
+    return module ? (module.kind==="python" ? "MyBlock" : module.courseId ? "动作组" : "积木组合")
+      : n.type==="call_action" ? "关节轨迹" : TYPES[n.type];
   }
   function showSelection(n){
-    const module=n.type==="call_module" && project.modules.find(m=>m.id===n.params.module_id);
-    const action=n.type==="call_action" && project.actions.find(a=>a.id===n.params.action_id);
-    const name=module?.name || action?.name || TYPES[n.type];
-    const kind=module ? (module.courseId ? "动作组" : module.kind==="python" ? "MyBlock" : "程序模块") : action ? "关节轨迹" : "";
-    return '<div class="selected-type">'+badge(n.type)+'<div><h3>'+esc(name)+'</h3>'+
-      (kind?'<small>'+esc(kind)+'</small>':'')+'</div></div>';
+    const index=result.ordered.findIndex(step=>step.id===n.id);
+    const position=index<0 ? "未接入主程序" : "主程序 · 第 "+(index+1)+" 步";
+    return '<div class="selected-type">'+badge(n.type)+'<div><h3>'+esc(blockKind(n))+'</h3><small>'+position+'</small></div></div>';
   }
   function field(label,child){return '<label class="field"><span>'+label+'</span>'+child+'</label>';}
   function asNumber(id,label,current,min,unit,step,max){
@@ -453,7 +573,7 @@
           modulePicker("module_id","为真时执行")+modulePicker("else_module_id","为假时执行")+
           '<p class="field-note">读取下一条 std_msgs/Bool 消息。超时会停止程序。</p>';
       }
-      if(!project.modules.length)markup+='<p class="field-note">可在工程模块库创建分支或循环体所用的模块。</p>';
+      if(!project.modules.length)markup+='<p class="field-note">可在「资源库 → 模块」新建分支或循环体。</p>';
     }else if(n.type==="move_joint"){
       const [lo,hi]=core.limits[p.joint_id];
       markup+=field("目标关节",'<select id="field-joint">'+jointOptions(p.joint_id)+'</select>')+asNumber("field-angle","目标角度",p.target_deg,lo,"°","any",hi)+
@@ -465,13 +585,13 @@
       markup+='<button id="add-target" class="form-button" '+(used.length===22?"disabled":"")+'>'+icon("plus")+'添加关节</button>'+duration("同步过渡时长");
     }else if(n.type==="wait")markup+=duration("等待时长");
     else if(n.type==="call_action"){
-      markup+=field("选择动作",'<select id="field-action"></select>')+
+      markup+=field("调用轨迹",'<select id="field-action"></select>')+
       '<button id="edit-action" class="form-button">'+icon("edit")+'编辑动作轨迹</button>';
     }else if(n.type==="call_module"){
       const module=project.modules.find(m=>m.id===p.module_id);
-      markup+=field("工程模块",'<select id="field-module">'+project.modules.map(m=>'<option value="'+esc(m.id)+'"'+
+      markup+=field("调用目标",'<select id="field-module">'+project.modules.map(m=>'<option value="'+esc(m.id)+'"'+
         (m.id===p.module_id?" selected":"")+'>'+esc(m.name)+'</option>').join("")+'</select>')+
-        (module?.courseId && module.kind!=="python" ? '<div class="field-note group-source-info"><span>'+(module.nodes.length-1)+' 个步骤</span><span class="course-source origin">'+esc(module.source || module.name)+'</span></div>' : '')+
+        (module?.courseId && module.kind!=="python" ? '<div class="field-note group-source-info"><span>组内 '+(module.nodes.length-1)+' 个步骤</span>'+(module.source?'<span class="course-source">源文件 <span class="origin">'+esc(module.source)+'</span></span>':'')+'</div>' : '')+
         (module?.kind==="python" && module.description ? '<p class="field-note">'+esc(module.description)+'</p>' : '')+
         '<button id="edit-module" class="form-button">'+icon("edit")+(module?.kind==="python"?'编辑 MyBlock 代码':module?.courseId?'展开动作组':'编辑模块步骤')+'</button>';
       if(module?.courseId && module.kind!=="python"){
@@ -544,26 +664,109 @@
     for(const m of line.matchAll(re)){s+=esc(line.slice(pos,m.index));const tok=m[0];const cls=tok[0]==="#"?"comment":tok[0]==="'"?"string":/^\d/.test(tok)?"number":line[m.index+tok.length]==="("?"func":"key";s+='<span class="py-'+cls+'">'+esc(tok)+'</span>';pos=m.index+tok.length;}
     return s+esc(line.slice(pos));
   }
-  let previousCode="";
+  let previousCode="", sequenceProject=null;
+  const sequenceRows=new Map();
+
+  function stepDetail(n){
+    const p=n.params;
+    switch(n.type){
+      case "call_module": return project.modules.find(m=>m.id===p.module_id).name;
+      case "call_action": return project.actions.find(a=>a.id===p.action_id).name;
+      case "move_joint": return core.jointName(p.joint_id)+" · "+p.target_deg+"°";
+      case "pose": return p.targets.length+" 个关节";
+      case "wait": return p.duration_ms+" ms";
+      case "repeat": return p.count+" 次";
+      case "if_bool": return p.topic;
+      default: return "";
+    }
+  }
+  function updateSequenceSelection(){
+    const pane=$("sequence-pane");
+    pane.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    const current=sequenceRows.get(selected);
+    if(!current)return;
+    current.setAttribute("aria-current","true");
+    if(!pane.clientHeight)return;
+    const rowBounds=current.getBoundingClientRect(), bounds=pane.getBoundingClientRect();
+    if(rowBounds.top<bounds.top)pane.scrollTop+=rowBounds.top-bounds.top;
+    else if(rowBounds.bottom>bounds.bottom)pane.scrollTop+=rowBounds.bottom-bounds.bottom;
+  }
+  function renderSequence(){
+    const pane=$("sequence-pane");
+    if(sequenceProject!==project){
+      const focused=pane.contains(document.activeElement) ? document.activeElement.dataset.nodeId : null;
+      sequenceProject=project;
+      sequenceRows.clear();
+      const fragment=document.createDocumentFragment();
+      result.ordered.forEach((n,i)=>{
+        const row=document.createElement("button");
+        row.type="button";
+        row.className="sequence-row";
+        row.dataset.nodeId=n.id;
+        const label=blockKind(n), detail=stepDetail(n);
+        row.title="在画布中定位第 "+(i+1)+" 步";
+        row.setAttribute("aria-label",row.title+"，"+label+(detail?"，"+detail:""));
+        row.innerHTML='<b>'+String(i+1).padStart(2,"0")+'</b><span>'+esc(label)+'</span><small>'+esc(detail)+'</small>'+icon("fit");
+        row.onclick=()=>{
+          showView("canvas");
+          selectBlock(n.id);
+          graph.focusNode(n.id);
+        };
+        fragment.append(row);
+        sequenceRows.set(n.id,row);
+      });
+      pane.replaceChildren(fragment);
+      if(focused)(sequenceRows.get(focused) || pane).focus({preventScroll:true});
+    }
+    updateSequenceSelection();
+  }
+  const outputPreference="robanstudio.output.collapsed";
+  let outputCollapsed=window.matchMedia("(max-width:820px) and (max-height:700px)").matches;
+  try {
+    const saved=localStorage.getItem(outputPreference);
+    if(saved!==null)outputCollapsed=saved==="true";
+  } catch { /* The current view still works when storage is unavailable. */ }
+  function updateOutputView(){
+    const activeCode=outputTab==="code";
+    markTab($("tab-code"),activeCode);markTab($("tab-sequence"),!activeCode);
+    $("code-pane").hidden=!activeCode;$("sequence-pane").hidden=activeCode;
+    $("copy-code").hidden=outputCollapsed || !activeCode;
+    $("output-content").hidden=outputCollapsed;
+    const toggle=$("toggle-output");
+    toggle.setAttribute("aria-expanded",String(!outputCollapsed));
+    toggle.title=outputCollapsed?"展开程序输出":"收起程序输出";
+    toggle.setAttribute("aria-label",toggle.title);
+    const pane=$("code-pane");
+    if(scrollCode && activeCode && pane.clientHeight){
+      const main=pane.querySelector("[data-main]");
+      if(main)pane.scrollTop+=main.getBoundingClientRect().top-pane.getBoundingClientRect().top-6;
+      scrollCode=false;
+    }
+  }
+  function setOutputCollapsed(collapsed){
+    if(outputCollapsed!==collapsed){
+      outputCollapsed=collapsed;
+      try {localStorage.setItem(outputPreference,String(collapsed));} catch { /* Session only. */ }
+    }
+    updateOutputView();
+    if(!collapsed && outputTab==="sequence")updateSequenceSelection();
+  }
   function output(){
-    result=core.compile(project,{allowUnresolved:true});const activeCode=outputTab==="code";
-    $("tab-code").classList.toggle("active",activeCode);$("tab-sequence").classList.toggle("active",!activeCode);
-    $("tab-code").setAttribute("aria-pressed",activeCode);$("tab-sequence").setAttribute("aria-pressed",!activeCode);
-    $("code-pane").hidden=!activeCode;$("sequence-pane").hidden=activeCode;$("copy-code").hidden=!activeCode;
+    result=core.compile(project,{allowUnresolved:true});
     if(result.code!==previousCode){
       previousCode=result.code;
       const pane=$("code-pane"),lines=result.code.trimEnd().split("\n"),top=pane.scrollTop;
       pane.innerHTML=lines.map((l,i)=>'<div class="codeline"'+(l==="def main():"?' data-main="1"':'')+'><span class="lineno">'+(i+1)+'</span><span class="source">'+(lines.length>1000?esc(l):highlight(l))+'</span></div>').join("");
       pane.scrollTop=top;
     }
-    if(scrollCode && activeCode){const pane=$("code-pane"),main=pane.querySelector("[data-main]");if(main)pane.scrollTop=main.getBoundingClientRect().top-pane.getBoundingClientRect().top+pane.scrollTop-6;scrollCode=false;}
-    const seq=$("sequence-pane");seq.innerHTML=result.ordered.map((n,i)=>'<div class="sequence-row"><b>'+String(i+1).padStart(2,"0")+'</b>'+esc(TYPES[n.type])+'<small>'+esc(n.type==="call_module"?project.modules.find(m=>m.id===n.params.module_id).name:n.type==="call_action"?project.actions.find(a=>a.id===n.params.action_id).name:n.type==="move_joint"?core.jointName(n.params.joint_id)+" · "+n.params.target_deg+"°":n.type==="pose"?n.params.targets.length+" 个关节":n.type==="wait"?n.params.duration_ms+" ms":"")+'</small></div>').join("");
+    updateOutputView();
+    renderSequence();
     const unbound=result.unresolved.length ? "未选择执行函数："+result.unresolved.join("、") : "";
     $("program-status").classList.toggle("needs-function",!!unbound);
     $("program-status").textContent=unbound || (result.detached.length?result.detached.length+" 个积木未接入主程序":"主程序已连接");
     for(const control of [$("copy-code"),$("export-python")]){
       control.disabled=!!unbound;
-      control.title=unbound;
+      control.title=unbound || control.getAttribute("aria-label");
     }
 
   }
@@ -575,7 +778,7 @@
   }
   function download(content,filename,type){const blob=new Blob([content],{type});const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);}
   const filename = (name=project.name) => name.replace(/[<>:"/\\|?*\x00-\x1f]/g,"_").slice(0,80).replace(/[. ]+$/,"")||"roban_program";
-  function saveFile(){download(JSON.stringify(project,null,2)+"\n",filename()+".roban.json","application/json");toast("已导出工程 JSON");}
+  function saveFile(){download(JSON.stringify(project,null,2)+"\n",filename()+".roban.json","application/json");toast("已下载工程文件");}
   function exportPython(){
     let program;
     try{program=core.compile(project);}catch(error){toast(error.message,true);return;}
@@ -596,7 +799,7 @@
       const group=window.RobanCourseGroups.matchImport(template,p.modules,p.actions);
       window.RobanCourseGroups.include(p.modules,group,()=>uid("module"));
     },{raise:true});
-    groupSearch="";shelfTab="groups";shelf();
+    shelfQueries.groups="";shelfTab="groups";shelf();
     toast("动作组已保存："+template.name);
   }
   function importTrackData(tracks,name,source,destination){
@@ -649,8 +852,9 @@
         data=JSON.parse((await file.text()).replace(/^\uFEFF/,""));
         if(/\.tact$/i.test(file.name))data=window.RobanActions.tactTracks(data);
       }
-      if(!actionOnly && data && Object.hasOwn(data,"version")){
-        if(replaceProject(data))toast("已打开工程");
+      if(!actionOnly){
+        if(!data || !Object.hasOwn(data,"version"))throw new Error("请选择 .roban.json 工程文件。动作文件可从资源库导入。");
+        if(replaceProject(data)){showView("canvas");toast("已打开工程");}
         return;
       }
       if(data && Object.hasOwn(data,"tracks") && Object.hasOwn(data,"schema_version"))
@@ -667,12 +871,22 @@
   $("tab-groups").onclick=()=>{shelfTab="groups";shelf();};
   $("tab-blocks").onclick=()=>{shelfTab="blocks";shelf();};$("tab-actions").onclick=()=>{shelfTab="actions";shelf();};
   $("tab-modules").onclick=()=>{shelfTab="modules";shelf();};
-  $("tab-code").onclick=()=>{outputTab="code";scrollCode=true;output();};$("tab-sequence").onclick=()=>{outputTab="sequence";output();};
+  for(const tab of ["code","sequence"]){
+    $("tab-"+tab).onclick=()=>{
+      outputTab=tab;
+      setOutputCollapsed(false);
+    };
+  }
+  $("toggle-output").onclick=()=>setOutputCollapsed(!outputCollapsed);
   $("copy-code").onclick=async()=>{try{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(result.code);
     else {const el=document.createElement("textarea");el.value=result.code;document.body.append(el);el.select();const ok=document.execCommand("copy");el.remove();if(!ok)throw Error();}
     toast("已复制完整 Python 程序");}catch{toast("浏览器未允许复制，可使用“导出 Python”",true);}};
   document.addEventListener("keydown",e=>{
-    if(document.querySelector("dialog[open]") || e.target.closest("#myblock-editor, #model-settings-panel"))return;
+    if(e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]"))return;
+    if(e.key==="Escape" && !$("model-settings-panel").hidden){
+      e.preventDefault();settingsView.close();return;
+    }
+    if(e.target.closest("#myblock-editor, #model-settings-panel"))return;
     const editing=e.target.closest("input,textarea,select,[contenteditable=true]");
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="s"){e.preventDefault();if(editing)e.target.blur();saveFile();return;}
     if(editing)return;
@@ -680,7 +894,18 @@
     else if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="y"){e.preventDefault();restore(future,past);}
     else if(e.key==="Delete"&&!e.defaultPrevented && !e.target.closest("button")){e.preventDefault();removeSelected();}
   });
-  window.RobanModules.mountSettings($("toggle-model-settings"), $("model-settings-panel"), localService);
+  let viewBeforeSettings=workspace.dataset.view;
+  const settingsView=window.RobanModules.mountSettings($("toggle-model-settings"), $("model-settings-panel"), localService, open=>{
+    workspace.classList.toggle("is-settings",open);
+    $("inspector").setAttribute("aria-labelledby",open?"model-settings-heading":"inspector-heading");
+    const codeVisible=!$("myblock-editor").hidden;
+    $("new-myblock").setAttribute("aria-expanded",String(codeVisible && !open));
+    $("inspector-view-name").textContent=open?"设置":codeVisible?"构建器":"属性";
+    if(open){
+      viewBeforeSettings=workspace.dataset.view;
+      showView("inspector");
+    }else showView(viewBeforeSettings);
+  });
   const robotPanel=window.RobanRobotPanel.mount({
     getProject:()=>project,
     getProgram:()=>result,

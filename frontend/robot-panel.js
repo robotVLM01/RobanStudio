@@ -33,7 +33,7 @@
         title = "离线编辑";
       } else if (!available) {
         title = status && active ? "执行状态未知" : "服务未连接";
-        detail = "打开连接设置查看启动方式";
+        detail = "打开机器人连接设置查看启动方式";
       } else {
         title = labels[state] || "状态未知";
         if (state === "idle" && !status.connected) title = "未连接";
@@ -59,7 +59,8 @@
       display(el("state"), title);
       display(el("detail"), actionError || detail);
       el("detail").title = actionError || detail;
-      el("state").dataset.state = state;
+      el("state").dataset.state = offline || !available ? "offline" : state === "idle" && !status?.connected ? "disconnected" : state;
+      el("settings").setAttribute("aria-label", "经典 Roban，" + title + "，打开机器人连接设置");
       const needsHelp = offline || !available;
       el("form").hidden = needsHelp;
       el("service-help").hidden = !needsHelp;
@@ -76,6 +77,7 @@
       el("run").title = program?.unresolved?.length ? "未选择执行函数："+program.unresolved.join("、") : status?.target ? "在 " + status.target + " 上运行当前主程序" : "先连接机器人";
       el("stop").disabled = !available || !!pending || !status?.runId || !["uploading", "running", "unknown"].includes(state);
       el("stop").title = "停止当前机器人任务";
+      el("stop").hidden = !active && !pending;
     }
 
     function projectChanged() {

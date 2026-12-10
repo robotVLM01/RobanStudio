@@ -7,12 +7,12 @@ import socket
 import ssl
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from llm import GenerationError, ModelSettings, generate_module, provider_tls_context
-from server import validate_module, authoring_reference
+from server import Handler, validate_module, authoring_reference
 
 
 VISION_SOURCE = """import cv2
@@ -120,6 +120,44 @@ class AuthorTests(unittest.TestCase):
         self.http.side_effect = [reply("not json"), reply(DRAFT)]
         self.assertEqual(self.generate()["name"], "raise_hand_on_red_ball")
         self.assertEqual(self.http.call_count, 2)
+
+    def stream(self, request):
+        handler = Mock()
+        handler.server.studio.model_settings = self.settings
+        handler.wfile = io.BytesIO()
+        Handler.stream_module(handler, request)
+        handler.send_header.assert_any_call("Content-Type", "application/x-ndjson; charset=utf-8")
+        return [json.loads(line) for line in handler.wfile.getvalue().splitlines()]
+
+    def test_stream_traces_failed_check_and_repair_in_execution_order(self):
+        self.http.side_effect = [reply("not json"), reply(DRAFT)]
+        history = [{"request": "取相机图像"}]
+        events = self.stream({**REQUEST, "history": history, "currentSource": OLD})
+        self.assertEqual([(e["phase"], e["state"], e.get("attempt")) for e in events[:-1]], [
+            ("context", "running", None), ("context", "done", None),
+            ("generate", "running", 1), ("generate", "done", 1),
+            ("validate", "running", 1), ("validate", "error", 1),
+            ("repair", "running", 2), ("repair", "done", 2),
+            ("validate", "running", 2), ("validate", "done", 2),
+        ])
+        self.assertEqual(events[-1]["type"], "result")
+        self.assertEqual(events[-1]["draft"]["entrypoint"], "raise_hand_on_red_ball")
+        user_message = json.loads(self.http.call_args.args[0].data)["messages"][1]
+        self.assertEqual(json.loads(user_message["content"])["history"], history)
+
+    def test_stream_provider_failure_emits_one_terminal_error(self):
+        self.http.side_effect = TimeoutError("test-key")
+        events = self.stream(REQUEST)
+        self.assertEqual(events[-1]["type"], "error")
+        self.assertNotIn("test-key", str(events))
+        self.assertNotIn("validate", [e.get("phase") for e in events])
+        self.http.assert_called_once()
+
+    def test_stream_rejects_invalid_history_before_calling_provider(self):
+        for history in (None, ["earlier task"], [{"request": "x" * 1001}], [{"request": "x"}] * 5):
+            with self.subTest(history=history):
+                self.assertEqual(self.stream({**REQUEST, "history": history})[-1]["type"], "error")
+        self.http.assert_not_called()
 
     def test_new_module_gets_a_descriptive_entrypoint_even_with_a_separate_model_title(self):
         generic = {"kind": "python", "name": "等待", "source": "def run(robot):\n    robot.wait_ms(20)"}

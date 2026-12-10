@@ -1,6 +1,6 @@
 // Parse source without importing it or executing a user function on this computer.
 const {spawnSync} = require("node:child_process");
-const {guard} = require("../frontend/python-guard.js");
+const {guard, systemPrompt} = require("../frontend/python-guard.js");
 
 const inspect = guard + `
 import json, sys
@@ -38,10 +38,12 @@ module.exports = inspectPython;
 if (require.main === module) {
   const fs = require("node:fs");
   try {
-    if (process.argv[2] === "--capabilities") {
+    if (process.argv[2] === "--authoring" || process.argv[2] === "--capabilities") {
       global.window = {};
       require("../frontend/core.js");
-      process.stdout.write(JSON.stringify({...inspectPython(null), joint_degree_ranges: window.RobanCore.limits}));
+      const reference = {...inspectPython(null), joint_degree_ranges: window.RobanCore.limits};
+      const result = process.argv[2] === "--authoring" ? {systemPrompt, reference} : reference;
+      process.stdout.write(JSON.stringify(result));
     } else {
       const source = JSON.parse(fs.readFileSync(0, "utf8"));
       const [metadata] = inspectPython([source]);

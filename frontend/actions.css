@@ -1,27 +1,27 @@
 .ra-dialog {
-  --ra-ink: #1e3731;
-  --ra-paper: #fffef9;
-  --ra-line: #ced6cc;
-  --ra-accent: #1c6958;
+  --ra-ink: var(--ink);
+  --ra-paper: var(--panel);
+  --ra-line: var(--line);
+  --ra-accent: var(--accent);
   box-sizing: border-box;
-  width: min(800px, calc(100vw - 32px));
+  width: min(850px, calc(100vw - 32px));
   max-width: none;
-  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
   margin: auto;
   padding: 0;
   overflow: auto;
-  border: 1px solid #8b9c90;
-  border-radius: 12px;
-  box-shadow: 0 24px 90px #102b2640;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: var(--modal-shadow);
   background: var(--ra-paper);
   color: var(--ra-ink);
-  font: 14px/1.45 Inter, "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font: .875rem/1.5 var(--font);
 }
-.ra-dialog::backdrop { background: #0f242372; }
+.ra-dialog::backdrop { background: var(--backdrop); }
 .ra-dialog *, .ra-dialog *::after, .ra-dialog *::before { box-sizing: border-box; }
 .ra-dialog h2, .ra-dialog h3, .ra-dialog p { margin: 0; color: inherit; }
-.ra-dialog h2 { font-size: 20px; font-weight: 700; letter-spacing: -.02em; }
-.ra-dialog h3 { font-size: 14px; font-weight: 700; }
+.ra-dialog h2 { font-size: 1.2rem; font-weight: 700; letter-spacing: -.02em; }
+.ra-dialog h3 { font-size: .875rem; font-weight: 700; }
 .ra-dialog button, .ra-dialog input, .ra-dialog select { font: inherit; color: inherit; }
 .ra-dialog button {
   cursor: pointer;
@@ -29,70 +29,75 @@
   min-height: 32px;
   padding: 5px 11px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 8px;
   line-height: 1.4;
   white-space: nowrap;
 }
-.ra-dialog :is(button, select, input, summary):focus-visible { outline: 3px solid #39967c; outline-offset: 2px; }
 .ra-dialog button:hover { filter: brightness(.94); }
-.ra-dialog .ra-primary { background: #195c4e; color: #fff; border-color: #195c4e; }
-.ra-dialog .ra-secondary { background: #eef4eb; color: #235b4c; border-color: #b9cbbd; }
-.ra-dialog .ra-quiet { background: transparent; color: #4f655c; }
-.ra-dialog .ra-quiet:hover { background: #edf0e7; }
-.ra-dialog .ra-remove { font-size: 12px; }
+.ra-dialog .ra-primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+.ra-dialog .ra-secondary { background: var(--subtle); color: var(--ink); border-color: var(--line); }
+.ra-dialog .ra-quiet { background: transparent; color: var(--sub); }
+.ra-dialog .ra-quiet:hover { background: var(--subtle); }
+.ra-dialog .ra-remove { font-size: .75rem; }
 .ra-dialog .ra-header, .ra-dialog .ra-section-title, .ra-dialog .ra-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.ra-dialog .ra-header { padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--ra-line); }
+.ra-dialog .ra-header { padding: var(--space-4) var(--space-5) 0; }
 .ra-dialog .ra-name-row { padding: var(--space-4) var(--space-5); }
 .ra-dialog .ra-field { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); min-width: 0; }
-.ra-dialog .ra-field > span { font-size: 12px; color: #495e55; font-weight: 600; }
+.ra-dialog .ra-field > span { font-size: .75rem; color: var(--sub); font-weight: 600; }
 .ra-dialog input, .ra-dialog select {
   display: block; width: 100%; min-width: 0; height: 34px;
-  margin: 0; border: 1px solid #b5c3b8; padding: 5px 8px;
-  border-radius: 4px; background: #fffefb; color: var(--ra-ink);
+  margin: 0; border: 1px solid var(--border); padding: 5px 8px;
+  border-radius: 7px; background: var(--panel); color: var(--ra-ink);
   line-height: normal;
 }
 .ra-dialog input[type="number"] { font-variant-numeric: tabular-nums; }
 .ra-dialog .ra-name { max-width: 440px; }
 .ra-dialog .ra-layout { display: grid; grid-template-columns: minmax(150px, .95fr) minmax(0, 2.7fr); border-top: 1px solid var(--ra-line); }
-.ra-dialog .ra-tracks { min-width: 0; padding: var(--space-4); background: #f2f3eb; border-right: 1px solid var(--ra-line); }
+.ra-dialog .ra-tracks { min-width: 0; padding: var(--space-4); background: var(--surface); border-right: 1px solid var(--ra-line); }
 .ra-dialog .ra-tracks h3 { margin-bottom: var(--space-2); }
-.ra-dialog .ra-track-list { display: grid; gap: var(--space-2); }
-.ra-dialog .ra-track { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: var(--space-2); padding: 7px 9px; text-align: left; background: transparent; color: var(--ra-ink); border: 1px solid var(--ra-line); }
+.ra-dialog .ra-track-list {
+  display: grid; gap: 2px; overflow-y: auto; overscroll-behavior: contain;
+  max-height: clamp(9rem,40dvh,25rem); padding: 2px; scrollbar-width: thin;
+}
+.ra-dialog .ra-track { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: var(--space-2); padding: 7px 9px; text-align: left; background: transparent; color: var(--ra-ink); border: 1px solid transparent; }
 .ra-dialog .ra-track > span { overflow-wrap: anywhere; white-space: normal; }
-.ra-dialog .ra-track small { color: #50645b; font: 11px "Consolas", monospace; }
-.ra-dialog .ra-track[aria-pressed="true"] { color: #fff; background: #285b4d; border-color: #285b4d; }
-.ra-dialog .ra-track[aria-pressed="true"] small { color: #d8eee1; }
+.ra-dialog .ra-track small { color: var(--sub); font: .75rem var(--mono); }
+.ra-dialog .ra-track:hover { background: var(--subtle); }
+.ra-dialog .ra-track[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 650; }
+.ra-dialog .ra-track[aria-pressed="true"] small { color: var(--accent); }
 .ra-dialog .ra-add-track { display: grid; gap: var(--space-2); margin-top: 16px; }
 .ra-dialog .ra-editor { min-width: 0; padding: var(--space-4) var(--space-5); }
 .ra-dialog .ra-joint-title { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
-.ra-dialog .ra-joint-title small { color: #596b61; font-size: 11px; }
-.ra-dialog .ra-graph { min-height: 72px; margin: var(--space-2) 0 var(--space-3); border-radius: 5px; background: #f1f5ef; }
+.ra-dialog .ra-joint-title small { color: var(--sub); font-size: .75rem; }
+.ra-dialog .ra-graph { min-height: 72px; margin: var(--space-2) 0 var(--space-3); border-radius: 8px; background: var(--surface); }
 .ra-dialog .ra-graph svg { display: block; width: 100%; height: auto; }
-.ra-dialog .ra-gridline { stroke: #ced9cf; stroke-width: 1px; }
-.ra-dialog .ra-graph text { font: 11px Consolas, monospace; fill: #4d6459; }
+.ra-dialog .ra-gridline { stroke: var(--border); stroke-width: 1px; }
+.ra-dialog .ra-graph text { font: .75rem var(--mono); fill: var(--sub); }
 .ra-dialog .ra-trace { fill: none; stroke: var(--ra-accent); stroke-width: 2.5px; }
-.ra-dialog .ra-point { fill: #fffef9; stroke: var(--ra-accent); stroke-width: 2px; cursor: pointer; }
-.ra-dialog .ra-chosen { fill: var(--ra-accent); stroke: #e0f1d1; stroke-width: 2.5px; }
-.ra-dialog .ra-invalid { fill: #ab4436; stroke: #ffd1bc; }
+.ra-dialog .ra-point { fill: var(--panel); stroke: var(--ra-accent); stroke-width: 2px; cursor: pointer; }
+.ra-dialog .ra-chosen { fill: var(--ra-accent); stroke: var(--panel); stroke-width: 2.5px; }
+.ra-dialog .ra-invalid { fill: var(--danger); stroke: var(--panel); }
 .ra-dialog .ra-frames { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0 var(--space-3); }
-.ra-dialog .ra-frame { display: inline-flex; align-items: baseline; gap: 8px; background: #f5f5ed; border-color: #d4d9ce; color: #40594e; }
-.ra-dialog .ra-frame strong { font: 600 13px Consolas, monospace; }
-.ra-dialog .ra-frame span { font-variant-numeric: tabular-nums; font-size: 11px; }
-.ra-dialog .ra-frame[aria-pressed="true"] { border-color: #518773; background: #e0eee2; color: #164e3f; }
+.ra-dialog .ra-frame { display: inline-flex; align-items: baseline; gap: 8px; background: var(--surface); border-color: var(--line); color: var(--sub); }
+.ra-dialog .ra-frame strong { font: 600 .8125rem var(--mono); }
+.ra-dialog .ra-frame span { font-variant-numeric: tabular-nums; font-size: .75rem; }
+.ra-dialog .ra-frame[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .ra-dialog .ra-frame-fields { display: grid; align-items: end; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: var(--space-2); }
 .ra-dialog .ra-handles { border-top: 1px solid var(--ra-line); margin-top: var(--space-3); padding-top: 8px; }
-.ra-dialog .ra-handles summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #425e50; }
+.ra-dialog .ra-handles summary { cursor: pointer; font-size: .75rem; font-weight: 600; color: var(--sub); }
 .ra-dialog .ra-handle-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-2) var(--space-3); margin-top: 8px; }
-.ra-dialog .ra-footer { border-top: 1px solid var(--ra-line); padding: 12px 20px; }
+.ra-dialog .ra-footer { position: sticky; bottom: 0; background: var(--panel); z-index: 1; border-top: 1px solid var(--ra-line); padding: 12px 20px; }
 .ra-dialog .ra-footer-buttons { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; margin-left: auto; }
-.ra-dialog .ra-error { color: #9d3d26; font-size: 12px; }
-.ra-dialog .ra-empty { color: #5b7065; padding: 12px 0; }
+.ra-dialog .ra-error { color: var(--danger); font-size: .75rem; }
+.ra-dialog .ra-empty { color: var(--sub); padding: 12px 0; }
 @media (max-width: 580px) {
   .ra-dialog { width: calc(100vw - 16px); max-height: calc(100vh - 16px); }
   .ra-dialog .ra-header, .ra-dialog .ra-name-row, .ra-dialog .ra-footer { padding-left: 14px; padding-right: 14px; }
   .ra-dialog .ra-layout { grid-template-columns: minmax(0,1fr); }
   .ra-dialog .ra-tracks { border: 0; border-bottom: 1px solid var(--ra-line); padding: 10px 14px; }
-  .ra-dialog .ra-track-list { display: flex; flex-wrap: wrap; }
+  .ra-dialog .ra-track-list { grid-template-columns: repeat(2,minmax(0,1fr)); max-height: min(8.25rem,23dvh); }
+  .ra-dialog .ra-track { min-width: 0; min-height: 34px; gap: 3px; }
+  .ra-dialog .ra-track small { flex: none; font-size: .6875rem; }
   .ra-dialog .ra-track { width: auto; }
   .ra-dialog .ra-add-track { display: flex; align-items: end; gap: 8px; margin-top: 8px; }
   .ra-dialog .ra-editor { padding: 11px 14px 15px; }

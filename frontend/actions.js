@@ -110,18 +110,18 @@
     activeDialog = dialog;
     const titleId = "ra-dialog-title";
     dialog.setAttribute("aria-labelledby", titleId);
-    const heading = element("h2", "", options.groupImport ? "导入动作组" : options.imported ? "导入动作" : original ? "编辑封装动作" : "创建封装动作");
+    const itemName = options.groupImport ? "动作组" : "轨迹";
+    const heading = element("h2", "", (options.groupImport || options.imported ? "导入" : original ? "编辑" : "新建") + itemName);
     heading.id = titleId;
     const header = element("header", "ra-header");
-    const back = button("关闭", "ra-quiet", () => dialog.close());
-    header.append(heading, back);
+    header.append(heading);
     const name = element("input", "ra-name");
     name.type = "text";
     name.placeholder = "例如：点头";
     name.value = draft.name;
     name.addEventListener("input", () => { draft.name = name.value; updateError(); });
     const nameRow = element("div", "ra-name-row");
-    nameRow.append(label("动作名称", name));
+    nameRow.append(label(itemName + "名称", name));
     const layout = element("div", "ra-layout");
     const tracks = element("aside", "ra-tracks");
     const editor = element("section", "ra-editor");
@@ -129,7 +129,7 @@
     alert.setAttribute("role", "alert");
     const footer = element("footer", "ra-footer");
     const footerButtons = element("div", "ra-footer-buttons");
-    const save = button(options.groupImport ? "保存动作组" : "保存动作", "ra-primary", () => {
+    const save = button("保存" + itemName, "ra-primary", () => {
       attempted = true;
       const issue = validate();
       if (issue) {
@@ -143,7 +143,7 @@
         options.onSave(draft);
         dialog.close();
       } catch (error) {
-        alert.textContent = error?.message || "动作保存失败。";
+        alert.textContent = error?.message || itemName + "保存失败。";
       }
     });
     footerButtons.append(button("取消", "ra-quiet", () => dialog.close()), save);
@@ -151,7 +151,16 @@
     layout.append(tracks, editor);
     dialog.append(header, nameRow, layout, footer);
     document.body.append(dialog);
+    function resizeCurve() {
+      const graph = editor.querySelector(".ra-graph");
+      if (graph && graph.clientWidth !== graph.querySelector("svg")?.viewBox.baseVal.width) {
+        drawCurve(graph, draft.tracks[joint] || []);
+      }
+    }
+    const curveSize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(resizeCurve);
+    curveSize?.observe(editor);
     dialog.addEventListener("close", () => {
+      curveSize?.disconnect();
       dialog.remove();
       if (activeDialog === dialog) activeDialog = null;
     }, { once: true });
@@ -161,7 +170,7 @@
     }
 
     function validate() {
-      if (!draft.name.trim()) return { message: "请填写动作名称。" };
+      if (!draft.name.trim()) return { message: "请填写" + itemName + "名称。" };
       const used = sortedIds();
       if (!used.length) return { message: "请至少添加一个关节轨道。" };
       for (const id of used) {
@@ -202,21 +211,24 @@
       draft.tracks[id] = [[[1000, Math.min(max, Math.max(min, 0))], [0, 0], [0, 0]]];
       joint = id;
       index = 0;
-      render();
+      render("track");
     }
 
     function renderTracks() {
+      const previous = tracks.querySelector(".ra-track-list");
+      const scrollTop = previous?.scrollTop || 0;
       tracks.replaceChildren();
       const title = element("h3", "", "关节轨道");
       tracks.append(title);
       const group = element("div", "ra-track-list");
       sortedIds().forEach(id => {
-        const pick = button("", "ra-track", () => { joint = id; index = 0; render(); });
+        const pick = button("", "ra-track", () => { joint = id; index = 0; render("track"); });
         pick.setAttribute("aria-pressed", String(id === joint));
         pick.append(element("span", "", jointName(id)), element("small", "", "ID " + id));
         group.append(pick);
       });
       tracks.append(group);
+      group.scrollTop = scrollTop;
       const available = ids.filter(id => !Object.hasOwn(draft.tracks, id));
       if (!available.length) return;
       const picker = element("select");
@@ -249,7 +261,7 @@
       const yMin = Math.min(lower - 2, -5);
       const yMax = Math.max(upper + 2, 5);
       const largestTime = Math.max(100, ...points.map(f => f[0][0]));
-      const w = 540, h = 124, l = 44, r = 24, t = 13, b = 23;
+      const w = Math.max(160, graph.clientWidth || 400), h = 124, l = 44, r = 18, t = 13, b = 23;
       const x = n => l + (w - l - r) * n / largestTime;
       const y = n => t + (h - t - b) * (1 - (n - yMin) / (yMax - yMin));
       const svg = svgElement("svg", { viewBox: "0 0 " + w + " " + h, role: "img",
@@ -277,7 +289,7 @@
         const selected = frame === frames[index];
         const circle = svgElement("circle", { cx: x(time), cy: y(angle), r: selected ? 5 : 3.2,
           class: "ra-point" + (selected ? " ra-chosen" : "") + ((angle < min || angle > max) ? " ra-invalid" : "") });
-        circle.addEventListener("click", () => { index = frames.indexOf(frame); render(); });
+        circle.addEventListener("click", () => { index = frames.indexOf(frame); render("frame"); });
         svg.append(circle);
       }
       graph.append(svg);
@@ -297,7 +309,7 @@
     function renderEditor() {
       editor.replaceChildren();
       if (!joint) {
-        editor.append(element("p", "ra-empty", "选择关节并添加轨道，开始编排动作。")); return;
+        editor.append(element("p", "ra-empty", "选择关节并添加轨道，开始设置关键帧。")); return;
       }
       const frames = draft.tracks[joint];
       const top = element("div", "ra-section-title");
@@ -306,23 +318,28 @@
       jointTitle.append(element("h3", "", jointName(joint)));
       if (Number.isFinite(min) && Number.isFinite(max)) jointTitle.append(element("small", "", min + "° 至 " + max + "°"));
       top.append(jointTitle, button("移除轨道", "ra-quiet ra-remove", () => {
-        delete draft.tracks[joint]; joint = sortedIds()[0] || ""; index = 0; render();
+        const position = sortedIds().indexOf(joint);
+        delete draft.tracks[joint];
+        const remaining = sortedIds();
+        joint = remaining[position] || remaining[position - 1] || "";
+        index = 0;
+        render("track");
       }));
       const graph = element("div", "ra-graph");
       const title = element("div", "ra-section-title");
-      title.append(element("h3", "", "关键帧"), button("＋ 添加帧", "ra-secondary", () => {
+      title.append(element("h3", "", "关键帧"), button("＋ 添加帧", "ra-secondary ra-add-frame", () => {
         const prev = frames[frames.length - 1];
         const time = prev && Number.isFinite(prev[0][0]) ? prev[0][0] : 0;
         const pos = prev && Number.isFinite(prev[0][1]) ? prev[0][1] : Math.min(max, Math.max(min, 0));
         frames.push([[time + 500, pos], [0, 0], [0, 0]]);
-        index = frames.length - 1; render();
+        index = frames.length - 1; render("frame");
       }));
       const frameList = element("div", "ra-frames");
       frameList.setAttribute("aria-label", "选择要编辑的关键帧");
       function redrawTags() {
         frameList.replaceChildren();
         frames.forEach(([[time]], i) => {
-          const tag = button("", "ra-frame", () => { index = i; render(); });
+          const tag = button("", "ra-frame", () => { index = i; render("frame"); });
           tag.setAttribute("aria-pressed", String(i === index));
           tag.append(element("strong", "", String(i + 1).padStart(2, "0")),
             element("span", "", (Number.isFinite(time) ? time : "—") + " ms"));
@@ -339,7 +356,7 @@
       fields.append(numberField("时间点（ms）", frame[0], 0, "10", 0, Infinity, onInput),
         numberField("目标角度（°）", frame[0], 1, "any", min, max, onInput),
         button("删除此帧", "ra-quiet ra-remove", () => {
-          frames.splice(index, 1); index = Math.max(0, Math.min(index, frames.length - 1)); render();
+          frames.splice(index, 1); index = Math.max(0, Math.min(index, frames.length - 1)); render("frame");
         }));
       const details = element("details", "ra-handles");
       details.open = showHandles;
@@ -354,12 +371,21 @@
       editor.append(fields, details);
     }
 
-    function render() {
+    function render(focusGroup) {
       renderTracks(); renderEditor(); updateError();
+      // These controls are replaced above. Keep focus on the selection, or
+      // on the control that can create one when the last item was removed.
+      if (focusGroup === "track") {
+        const target = tracks.querySelector('.ra-track[aria-pressed="true"]') || tracks.querySelector("select");
+        target?.focus();
+      } else if (focusGroup === "frame") {
+        const target = editor.querySelector('.ra-frame[aria-pressed="true"]') || editor.querySelector(".ra-add-frame");
+        target?.focus();
+      }
     }
     if (options.imported) selectIssue(validate());
-    render();
     dialog.showModal();
+    render();
     if (!original) name.focus();
   }
 

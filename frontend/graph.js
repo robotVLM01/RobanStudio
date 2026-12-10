@@ -78,7 +78,7 @@
     const world = html("div", "rg-world");
     const lines = svg("svg", {class: "rg-lines", width: 1, height: 1});
     const defs = svg("defs");
-    for (const [name, color] of [["wire", "#768792"], ["active", "#0b8179"]]) {
+    for (const [name, color] of [["wire", "var(--wire)"], ["active", "var(--accent)"]]) {
       const marker = svg("marker", {id: "rg-" + name + "-" + id, viewBox:"0 0 8 8", refX:7, refY:4, markerWidth:6, markerHeight:6, orient:"auto"});
       marker.append(svg("path", {d: "M 0 0.7 L 7.2 4 L 0 7.3 Z", fill:color}));
       defs.append(marker);
@@ -114,9 +114,6 @@
 
     function applyView() {
       world.style.transform = "translate(" + panX + "px," + panY + "px) scale(" + scale + ")";
-      const spacing = 20 * scale;
-      viewport.style.backgroundSize = spacing + "px " + spacing + "px";
-      viewport.style.backgroundPosition = panX + "px " + panY + "px";
     }
 
     function fit() {
@@ -154,6 +151,23 @@
     function cardPosition(node) {
       if (gesture && gesture.type === "move" && gesture.nodeId === node.id && gesture.current) return gesture.current;
       return {x:number(node.x), y:number(node.y)};
+    }
+
+    function focusNode(id) {
+      const node = nodesById.get(id);
+      const w = viewport.clientWidth, h = viewport.clientHeight;
+      if (!node || !w || !h) return;
+      const position = cardPosition(node);
+      // An overview can shrink a long program to 15%. Reveal one readable card.
+      const margin = Math.min(24, w * .06, h * .08);
+      scale = Math.min(Math.max(scale, 1), (w - 2 * margin) / WIDTH, (h - 2 * margin) / HEIGHT);
+      panX = w / 2 - (position.x + WIDTH / 2) * scale;
+      panY = h / 2 - (position.y + HEIGHT / 2) * scale;
+      fitted = false;
+      fitOnRender = false;
+      applyView();
+      notifyZoom();
+      cards.get(id).querySelector(".rg-card-body").focus({preventScroll:true});
     }
 
     function anchor(connection) {
@@ -202,7 +216,9 @@
         const active = chosenEdge && chosenEdge.from === edge.from && chosenEdge.to === edge.to;
         const group = svg("g", {class:"rg-connection" + (active ? " rg-chosen" : "")});
         const d = pathBetween(a, b);
-        const hit = svg("path", {d, class:"rg-wire-hit", role:"button", tabindex:0, "aria-label":"选择连接 " + edge.from + " 到 " + edge.to});
+        const fromTitle = cards.get(edge.from).querySelector(".rg-card-body").title;
+        const toTitle = cards.get(edge.to).querySelector(".rg-card-body").title;
+        const hit = svg("path", {d, class:"rg-wire-hit", role:"button", tabindex:0, "aria-label":"选择连线，从" + fromTitle + "到" + toTitle});
         const wire = svg("path", {d, class:"rg-wire", "marker-end":"url(#rg-" + (active ? "active" : "wire") + "-" + id + ")"});
         group.append(hit, wire);
         const selectEdge = event => {
@@ -242,10 +258,9 @@
       updateDraft();
     }
 
-    function makePort(node, side) {
+    function makePort(node, side, title) {
       const port = html("button", "rg-port rg-" + side);
       port.type = "button"; port.dataset.side = side;
-      const title = TYPES[node.type]?.title || node.type;
       port.setAttribute("aria-label", title + (side === "in" ? "的输入端" : "的输出端"));
       port.title = side === "in" ? "连接上一步" : "连接下一步";
       port.addEventListener("click", event => {
@@ -294,8 +309,8 @@
         }
       });
       card.append(main);
-      if (node.type !== "start") card.append(makePort(node,"in"));
-      card.append(makePort(node,"out"));
+      if (node.type !== "start") card.append(makePort(node,"in",main.title));
+      card.append(makePort(node,"out",main.title));
       return card;
     }
 
@@ -449,7 +464,7 @@
       executing = id;
       cards.get(executing)?.classList.add("rg-executing");
     }
-    return {render, fit, zoomBy, setExecuting, resetZoom() { zoomBy(1/scale); }};
+    return {render, fit, focusNode, zoomBy, setExecuting, resetZoom() { zoomBy(1/scale); }};
   }
 
   window.RobanGraph = {mount, cardWidth:WIDTH};

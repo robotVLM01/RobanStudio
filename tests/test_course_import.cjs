@@ -7,9 +7,17 @@ const path = require('node:path');
 class Element {
   children = [];
   handlers = {};
+  attributes = {};
   append(...children) { this.children.push(...children); }
   replaceChildren() { this.children = []; }
-  setAttribute() {}
+  setAttribute(name, value) { this.attributes[name] = String(value); }
+  querySelector(selector) {
+    if (selector === '[aria-pressed="true"]') return this.find(node => node.attributes['aria-pressed'] === 'true');
+    assert.ok(selector.startsWith('.'), 'unsupported test selector ' + selector);
+    return this.find(node => node.className?.split(' ').includes(selector.slice(1)));
+  }
+  contains(element) { return Boolean(this.find(node => node === element)); }
+  focus() { document.activeElement = this; }
   addEventListener(event, handler) { this.handlers[event] = handler; }
   showModal() { this.open = true; }
   close() { this.open = false; this.handlers.close(); }
@@ -61,7 +69,7 @@ for (const name of ['举手', '伸展手臂', '点头', '鞠躬']) {
     const dialog = preview();
     assert.equal(dialog.find(node => node.className === 'ra-error').textContent, '');
     assert.deepEqual(project.actions, []);
-    click(dialog, '保存动作');
+    click(dialog, '保存轨迹');
     assert.deepEqual(project.actions, [action]);
 
     project.nodes.push({id: 'a', type: 'call_action', params: {action_id: action.id}, x: 260, y: 0});
