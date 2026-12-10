@@ -75,6 +75,18 @@ class PythonRobotTests(unittest.TestCase):
             exec(program, {"__name__": "__main__"})
         self.ros.init_node.assert_not_called()
 
+    def test_named_entrypoint_executes_in_export_and_live_compiler(self):
+        source = ("def _pause(robot):\n    robot.wait_ms(25)\n"
+                  "def pause_briefly(robot):\n    _pause(robot)\n")
+        for live in (False, True):
+            with self.subTest(live=live):
+                program = compile_module(source, uses=["wait_ms"], live=live)
+                ns = {"__name__": "program"}
+                exec(program, ns)
+                self.ros.sleep.reset_mock()
+                ns["main"]()
+                self.ros.sleep.assert_called_once_with(0.025)
+
     @unittest.skipUnless(cv2, "OpenCV and NumPy needed to exercise vision")
     def test_camera_frames_gate_the_saved_action(self):
         source = "def run(robot):\n    robot.wait_for_ball('red')\n    robot.play_action('bodyhub_hands_up')\n"

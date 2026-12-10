@@ -72,8 +72,8 @@
       el("log").hidden = !log;
       display(el("log-lines"), log);
       const program = getProgram();
-      el("run").disabled = !available || !status?.connected || !!pending || active || state === "connecting" || !(program?.ordered.length > 1);
-      el("run").title = status?.target ? "在 " + status.target + " 上运行当前主程序" : "先连接机器人";
+      el("run").disabled = !available || !status?.connected || !!pending || active || state === "connecting" || !(program?.ordered.length > 1) || !!program?.unresolved?.length;
+      el("run").title = program?.unresolved?.length ? "未选择执行函数："+program.unresolved.join("、") : status?.target ? "在 " + status.target + " 上运行当前主程序" : "先连接机器人";
       el("stop").disabled = !available || !!pending || !status?.runId || !["uploading", "running", "unknown"].includes(state);
       el("stop").title = "停止当前机器人任务";
     }

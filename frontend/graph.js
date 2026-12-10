@@ -10,6 +10,8 @@
     move_joint: { title: "关节转到", icon: '<circle cx="5" cy="15" r="2"/><circle cx="10" cy="9" r="2"/><path d="m6.2 13.4 2.5-2.9m2.9-2.7 3.8-4.3 2.1 1.7-1.8 2.2M3 18h7"/>' },
     pose: { title: "同步姿态", icon: '<path d="M5 3v4m0 4v6m5-14v8m0 4v2m5-14v2m0 4v8"/><circle cx="5" cy="9" r="2"/><circle cx="10" cy="13" r="2"/><circle cx="15" cy="7" r="2"/>' },
     wait: { title: "等待", icon: '<circle cx="10" cy="10" r="7"/><path d="M10 5.8v4.7l3 1.8"/>' },
+    repeat: { title: "重复模块", icon: '<path d="M3 9a7 7 0 1 1 0 5M3 4v5h5"/>' },
+    if_bool: { title: "感知条件", icon: '<path d="m10 2 8 8-8 8-8-8zM10 6v5m0 3h.01"/>' },
     call_module: { title: "调用模块", icon: '<path d="M2 5h6v10H2zm10 0h6v10h-6zM8 10h4"/>' },
     call_action: { title: "调用动作", icon: '<path d="m10 2.8 7.4 4.3v6.1l-7.4 4-7.4-4V7.1zM2.9 7.1l7.1 4 7.1-4M10 11.1v6.1"/>' }
   };
@@ -41,6 +43,8 @@
       case "start": return ["程序入口"];
       case "move_joint": return ["#" + (p.joint_id ?? "—") + "  →  " + (p.target_deg ?? "—") + "°", seconds(p.duration_ms)];
       case "pose": return [(p.targets || []).length + " 个关节", seconds(p.duration_ms)];
+      case "repeat": return [p.count + " 次", modules.find(m=>m.id===p.module_id)?.name || "跳过"];
+      case "if_bool": return [p.topic, seconds(p.timeout_ms) + " 超时"];
       case "wait": return [seconds(p.duration_ms)];
       case "call_module": return [modules.find(m=>m.id===p.module_id)?.name || "选择模块"];
       case "call_action": {
@@ -266,16 +270,20 @@
       const icon = svg("svg",{class:"rg-icon",viewBox:"0 0 20 20","aria-hidden":"true"});
       icon.innerHTML = def.icon;
       const label = html("span","rg-label");
-      label.textContent = def.title;
+      const module = node.type === "call_module" && project.modules?.find(m => m.id === node.params.module_id);
+      const course = module?.courseId && module.kind !== "python" ? module : null;
+      const python = module?.kind === "python";
+      label.textContent = course || python ? module.name : def.title;
       header.append(icon,label);
       const meta = html("span","rg-meta");
-      const params = blockText(node, project.actions || [], project.modules || []);
+      const params = course ? ["动作组 · " + (course.nodes.length - 1) + " 步"] : python ? ["Python 函数"] :
+        blockText(node, project.actions || [], project.modules || []);
       for (const param of params) {
         const el = html("span","rg-param");
         el.textContent = param;
         meta.append(el);
       }
-      main.title = [def.title, ...params].join(" · ");
+      main.title = [label.textContent, ...params].join(" · ");
       main.append(header,meta);
       main.addEventListener("click",event => {
         if (event.detail === 0 && api.onSelect) api.onSelect(node.id);
@@ -444,5 +452,5 @@
     return {render, fit, zoomBy, setExecuting, resetZoom() { zoomBy(1/scale); }};
   }
 
-  window.RobanGraph = {mount};
+  window.RobanGraph = {mount, cardWidth:WIDTH};
 })();

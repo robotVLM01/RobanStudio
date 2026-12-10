@@ -1,5 +1,5 @@
 .robot-bar {
-  flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px;
+  flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--panel-gutter);
   border-bottom: 1px solid var(--line); background: #f6faf7; min-height: 42px;
 }
 .robot-bar button, #robot-connect, #robot-close {
@@ -25,21 +25,24 @@
   border: 1px solid #c2d3c9; border-radius: 12px; color: var(--ink); box-shadow: 0 15px 55px #162e2d33;
 }
 #robot-dialog::backdrop { background: #162e2d4a; }
+#robot-form { display:grid; gap:var(--space-3); }
+#robot-connection-status:empty { display:none; }
 .robot-dialog-head, .robot-field-pair { display: flex; gap: 12px; align-items: center; }
-.robot-dialog-head { justify-content: space-between; margin-bottom: 14px; }
-#robot-form label { display: grid; gap: 5px; margin-bottom: 12px; font-size: 14px; min-width: 0; }
+.robot-dialog-head { justify-content: space-between; margin-bottom: var(--space-4); }
+#robot-form label { display: grid; gap: var(--space-1); margin: 0; font-size: 14px; min-width: 0; }
 #robot-form input { width: 100%; border: 1px solid #c9d8ce; padding: 8px 9px; border-radius: 5px; color: inherit; }
 .robot-field-pair label:first-child { flex: 1; }
 .robot-field-pair label:last-child { width: 90px; }
 #robot-dialog .robot-note { color: var(--sub); line-height: 1.6; font-size: 13px; }
-#robot-connection-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 12px 0; }
-#robot-log { margin: 12px 0; font-size: 13px; }
+#robot-connection-status { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; margin: 0; }
+#robot-log { margin: 0; font-size: 13px; }
 #robot-log-lines { max-height: 11em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 #robot-service-help { display: grid; gap: 12px; line-height: 1.6; }
 #robot-service-help code { background: #eef3ee; padding: 8px 10px; border-radius: 5px; }
 #robot-service-help a { color: #16684f; }
 @media (max-width: 960px) {
-  .robot-bar { padding: 6px 8px; gap: 5px; flex-wrap: wrap; }
-  .robot-info { flex-direction: column; gap: 0; }
+  .robot-bar { padding: var(--space-1) var(--panel-gutter); gap: var(--space-2); flex-wrap: wrap; }
+  .robot-info { flex-direction: column; gap: var(--space-1); }
+  #robot-detail:empty {display:none;}
   #robot-detail { max-width: 100%; }
 }

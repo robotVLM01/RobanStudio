@@ -14,10 +14,7 @@ try:
             'builtins': sorted(set(_ROBOT_FUNCTIONS) | {'range'}),
         }))
         sys.exit(0)
-    result = []
-    for source in items:
-        actions, methods = inspect_robot_source(source)
-        result.append({'actionIds': actions, 'uses': methods})
+    result = [inspect_robot_source(source) for source in items]
     print(json.dumps(result))
 except (ValueError, SyntaxError, TypeError, OverflowError, RecursionError) as error:
     message = ('Python 语法错误（第 %s 行）：%s' % (error.lineno, error.msg)

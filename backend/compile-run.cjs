@@ -5,6 +5,7 @@ const inspectPython = require("./check-python.cjs");
 global.window = {};
 window.RobanPython = require("../frontend/python-guard.js");
 require("../frontend/python-robot.js");
+require("../frontend/course-sources.js");
 require("../frontend/core.js");
 
 try {

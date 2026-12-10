@@ -41,9 +41,9 @@
 .ra-dialog .ra-quiet:hover { background: #edf0e7; }
 .ra-dialog .ra-remove { font-size: 12px; }
 .ra-dialog .ra-header, .ra-dialog .ra-section-title, .ra-dialog .ra-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.ra-dialog .ra-header { padding: 16px 22px; border-bottom: 1px solid var(--ra-line); }
-.ra-dialog .ra-name-row { padding: 13px 22px 15px; }
-.ra-dialog .ra-field { display: flex; flex-direction: column; align-items: stretch; gap: 5px; min-width: 0; }
+.ra-dialog .ra-header { padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--ra-line); }
+.ra-dialog .ra-name-row { padding: var(--space-4) var(--space-5); }
+.ra-dialog .ra-field { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); min-width: 0; }
 .ra-dialog .ra-field > span { font-size: 12px; color: #495e55; font-weight: 600; }
 .ra-dialog input, .ra-dialog select {
   display: block; width: 100%; min-width: 0; height: 34px;
@@ -54,19 +54,19 @@
 .ra-dialog input[type="number"] { font-variant-numeric: tabular-nums; }
 .ra-dialog .ra-name { max-width: 440px; }
 .ra-dialog .ra-layout { display: grid; grid-template-columns: minmax(150px, .95fr) minmax(0, 2.7fr); border-top: 1px solid var(--ra-line); }
-.ra-dialog .ra-tracks { min-width: 0; padding: 17px 14px 18px; background: #f2f3eb; border-right: 1px solid var(--ra-line); }
-.ra-dialog .ra-tracks h3 { margin-bottom: 10px; }
-.ra-dialog .ra-track-list { display: grid; gap: 4px; }
-.ra-dialog .ra-track { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 5px; padding: 7px 9px; text-align: left; background: transparent; color: var(--ra-ink); border: 1px solid var(--ra-line); }
+.ra-dialog .ra-tracks { min-width: 0; padding: var(--space-4); background: #f2f3eb; border-right: 1px solid var(--ra-line); }
+.ra-dialog .ra-tracks h3 { margin-bottom: var(--space-2); }
+.ra-dialog .ra-track-list { display: grid; gap: var(--space-2); }
+.ra-dialog .ra-track { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: var(--space-2); padding: 7px 9px; text-align: left; background: transparent; color: var(--ra-ink); border: 1px solid var(--ra-line); }
 .ra-dialog .ra-track > span { overflow-wrap: anywhere; white-space: normal; }
 .ra-dialog .ra-track small { color: #50645b; font: 11px "Consolas", monospace; }
 .ra-dialog .ra-track[aria-pressed="true"] { color: #fff; background: #285b4d; border-color: #285b4d; }
 .ra-dialog .ra-track[aria-pressed="true"] small { color: #d8eee1; }
-.ra-dialog .ra-add-track { display: grid; gap: 6px; margin-top: 16px; }
-.ra-dialog .ra-editor { min-width: 0; padding: 15px 22px 17px; }
-.ra-dialog .ra-joint-title { display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap; }
+.ra-dialog .ra-add-track { display: grid; gap: var(--space-2); margin-top: 16px; }
+.ra-dialog .ra-editor { min-width: 0; padding: var(--space-4) var(--space-5); }
+.ra-dialog .ra-joint-title { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
 .ra-dialog .ra-joint-title small { color: #596b61; font-size: 11px; }
-.ra-dialog .ra-graph { min-height: 72px; margin: 6px 0 14px; border-radius: 5px; background: #f1f5ef; }
+.ra-dialog .ra-graph { min-height: 72px; margin: var(--space-2) 0 var(--space-3); border-radius: 5px; background: #f1f5ef; }
 .ra-dialog .ra-graph svg { display: block; width: 100%; height: auto; }
 .ra-dialog .ra-gridline { stroke: #ced9cf; stroke-width: 1px; }
 .ra-dialog .ra-graph text { font: 11px Consolas, monospace; fill: #4d6459; }
@@ -74,17 +74,17 @@
 .ra-dialog .ra-point { fill: #fffef9; stroke: var(--ra-accent); stroke-width: 2px; cursor: pointer; }
 .ra-dialog .ra-chosen { fill: var(--ra-accent); stroke: #e0f1d1; stroke-width: 2.5px; }
 .ra-dialog .ra-invalid { fill: #ab4436; stroke: #ffd1bc; }
-.ra-dialog .ra-frames { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0 12px; }
+.ra-dialog .ra-frames { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-2) 0 var(--space-3); }
 .ra-dialog .ra-frame { display: inline-flex; align-items: baseline; gap: 8px; background: #f5f5ed; border-color: #d4d9ce; color: #40594e; }
 .ra-dialog .ra-frame strong { font: 600 13px Consolas, monospace; }
 .ra-dialog .ra-frame span { font-variant-numeric: tabular-nums; font-size: 11px; }
 .ra-dialog .ra-frame[aria-pressed="true"] { border-color: #518773; background: #e0eee2; color: #164e3f; }
-.ra-dialog .ra-frame-fields { display: grid; align-items: end; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: 9px; }
-.ra-dialog .ra-handles { border-top: 1px solid var(--ra-line); margin-top: 14px; padding-top: 8px; }
+.ra-dialog .ra-frame-fields { display: grid; align-items: end; grid-template-columns: minmax(0,1fr) minmax(0,1fr) auto; gap: var(--space-2); }
+.ra-dialog .ra-handles { border-top: 1px solid var(--ra-line); margin-top: var(--space-3); padding-top: 8px; }
 .ra-dialog .ra-handles summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #425e50; }
-.ra-dialog .ra-handle-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 7px 10px; margin-top: 8px; }
+.ra-dialog .ra-handle-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-2) var(--space-3); margin-top: 8px; }
 .ra-dialog .ra-footer { border-top: 1px solid var(--ra-line); padding: 12px 20px; }
-.ra-dialog .ra-footer-buttons { display: flex; align-items: center; gap: 5px; flex-shrink: 0; margin-left: auto; }
+.ra-dialog .ra-footer-buttons { display: flex; align-items: center; gap: var(--space-2); flex-shrink: 0; margin-left: auto; }
 .ra-dialog .ra-error { color: #9d3d26; font-size: 12px; }
 .ra-dialog .ra-empty { color: #5b7065; padding: 12px 0; }
 @media (max-width: 580px) {

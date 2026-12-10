@@ -109,6 +109,13 @@
     }
   }
 
+  function moduleReferences(node) {
+    const {module_id, else_module_id} = node.params;
+    if (node.type === "if_bool") return [module_id, else_module_id].filter(id => id != null);
+    if (["repeat", "call_module", "source_module"].includes(node.type) && module_id != null) return [module_id];
+    return [];
+  }
+
   function checkParams(node, actionIds, moduleIds) {
     const p = node.params;
     const label = "积木「" + node.id + "」";
@@ -135,8 +142,64 @@
       case "wait":
         checkDuration(p.duration_ms, true, label + "的等待时长");
         break;
+      case "sdk_pose":
+        requireValue(!moduleIds, label + "是动作组内部的全身姿态步骤");
+        requireValue(Array.isArray(p.angles) && p.angles.length === 22, label + "需要 22 个关节角");
+        for (let i = 0; i < 22; i++) checkTarget(i + 1, p.angles[i], label);
+        // The source SDK accepts zero and applies its own minimum interval.
+        checkDuration(p.duration_ms, true, label + "的到达时间");
+        checkDuration(p.hold_ms, true, label + "的停留时间");
+        break;
+      case "track_keyframe":
+        requireValue(!moduleIds, label + "是动作组内部的轨迹关键帧");
+        checkMotionTime(p.time_ms, true, label + "的关键帧时间");
+        requireValue(record(p.points) && Object.keys(p.points).length > 0, label + "至少需要一个关节");
+        for (const [id, point] of Object.entries(p.points)) {
+          requireValue(String(Number(id)) === id && Array.isArray(point) && point.length === 3 &&
+            [point[1], point[2]].every(pair => Array.isArray(pair) && pair.length === 2 &&
+              pair.every(Number.isFinite)), label + "的关键点需要关节角及左右控制点");
+          checkTarget(Number(id), point[0], label);
+        }
+        break;
+      case "source_module": {
+        requireValue(!moduleIds, label + "是动作组内部的源码模块");
+        const fields = Object.keys(p);
+        if (Object.hasOwn(p, "ref") || Object.hasOwn(p, "module_id")) {
+          requireValue(fields.length === 1 && nonemptyString(p[fields[0]]),
+            label + "只能指定一个课程函数或 MyBlock");
+        } else {
+          requireValue(nonemptyString(p.name) && nonemptyString(p.source) && p.source.length <= 262144 &&
+            fields.every(k => ["name", "source", "origin", "entry"].includes(k)) &&
+            (p.origin === undefined || typeof p.origin === "string") &&
+            (p.entry === undefined || typeof p.entry === "string"),
+            label + "需要源码占位的名称和不超过 262144 字符的源代码");
+        }
+        break;
+      }
+      case "course_music":
+        requireValue(!moduleIds, label + "是动作组内部的同步配乐");
+        requireValue(typeof p.file === "string" && p.file.length <= 255 &&
+          /^[^./\\\x00-\x1f\x7f][^/\\\x00-\x1f\x7f]*\.(wav|mp3|ogg)$/i.test(p.file),
+          label + "需要一个音频文件名");
+        requireValue(Number.isFinite(p.delay_ms) && p.delay_ms >= 0 && p.delay_ms <= Number.MAX_SAFE_INTEGER,
+          label + "的播放后间隔必须是非负毫秒数");
+        break;
       case "call_action":
         requireValue(actionIds.has(p.action_id), label + "引用的动作不存在");
+        break;
+      case "repeat":
+      case "if_bool":
+        requireValue(moduleIds, "请在主程序中使用重复和条件积木");
+        if (node.type === "repeat") {
+          requireValue(Number.isSafeInteger(p.count) && p.count >= 1 && p.count <= 10000,
+            label + "的重复次数必须是 1 至 10000 的整数");
+        } else {
+          requireValue(typeof p.topic === "string" && p.topic === p.topic.trim() &&
+            /^\/?[A-Za-z][A-Za-z0-9_]*(?:\/[A-Za-z][A-Za-z0-9_]*)*$/.test(p.topic),
+            label + "需要有效的 ROS Bool 话题名称");
+          checkDuration(p.timeout_ms, false, label + "的感知超时");
+        }
+        requireValue(moduleReferences(node).every(id => moduleIds.has(id)), label + "引用的程序模块不存在");
         break;
       case "call_module":
         requireValue(moduleIds, "程序模块内部不能再调用程序模块");
@@ -194,6 +257,43 @@
     return {ordered, detached};
   }
 
+  // Source scripts pass each pose sequence to the SDK as one list. Preserving
+  // that boundary gives the Bézier planner its lookahead and live starting pose.
+  function groupModuleSteps(nodes) {
+    const steps = [];
+    let i = 0;
+    while (i < nodes.length) {
+      const music = [];
+      while (nodes[i]?.type === "course_music") music.push(nodes[i++].params);
+      const type = nodes[i]?.type;
+      if (type !== "sdk_pose" && type !== "track_keyframe") {
+        requireValue(!music.length, "同步配乐后需要全身姿态或轨迹关键帧");
+        steps.push(nodes[i++]);
+        continue;
+      }
+      const start = i;
+      while (nodes[i]?.type === type) i++;
+      const sequence = nodes.slice(start, i).map(node => node.params);
+      if (type === "sdk_pose") {
+        steps.push({type:"course_poses", params:{sequence, music}});
+      } else {
+        const tracks = Object.create(null);
+        let previous = -1;
+        for (const {time_ms, points} of sequence) {
+          requireValue(time_ms > previous, "一段轨迹内的关键帧时间必须严格递增");
+          previous = time_ms;
+          for (const [id, [angle, left, right]] of Object.entries(points)) {
+            if (!tracks[id]) tracks[id] = [];
+            tracks[id].push([[time_ms, angle], left, right]);
+          }
+        }
+        checkTracks(tracks, "课程动作轨迹");
+        steps.push({type:"course_tracks", params:{tracks, music}});
+      }
+    }
+    return steps;
+  }
+
   function inspectModule(module, actionIds) {
     requireValue(record(module) && nonemptyString(module.id) && nonemptyString(module.name),
       "每个程序模块都需要有效的 ID 和名称");
@@ -208,12 +308,12 @@
         module.actionIds.every(id => actionIds.has(id)), label + "动作依赖重复或引用的动作不存在");
       requireValue(Array.isArray(module.uses) && new Set(module.uses).size === module.uses.length &&
         module.uses.every(method => window.RobanPythonRobot.methods.includes(method)), label + "使用了未知或重复的接口");
-      return {ordered:[], detached:[]};
+      return {ordered:[], detached:[], steps:[]};
     }
     const sequence = inspectChain(module, actionIds);
     requireValue(!sequence.detached.length, "程序模块「" + module.name + "」内有未连接的积木");
     requireValue(sequence.ordered.length > 1, "程序模块「" + module.name + "」至少需要一个执行积木");
-    return sequence;
+    return {...sequence, steps:groupModuleSteps(sequence.ordered.slice(1))};
   }
 
   function validateModule(module, actions = []) {
@@ -239,7 +339,16 @@
     for (const module of modules) {
       const chain = inspectModule(module, actionIds);
       requireValue(!moduleChains.has(module.id), "程序模块 ID 重复：" + module.id);
-      moduleChains.set(module.id, chain.ordered.slice(1));
+      moduleChains.set(module.id, chain.steps);
+    }
+    const pythonIds = new Set(modules.filter(m => m.kind === "python").map(m => m.id));
+    for (const [id, steps] of moduleChains) {
+      for (const step of steps) {
+        if (step.type === "source_module" && step.params.module_id !== undefined) {
+          requireValue(pythonIds.has(step.params.module_id),
+            "模块「" + id + "」的源码步骤需要引用工程中已有的 Python MyBlock");
+        }
+      }
     }
     return {...inspectChain(project, actionIds, moduleChains), moduleChains};
   }
@@ -278,18 +387,120 @@
     });
   }
 
-  function compile(project, {reportProgress = false} = {}) {
+  const courseMusicRuntime = `from contextlib import contextmanager
+
+
+@contextmanager
+def course_audio(cues):
+    import os
+    import subprocess
+    import sys
+    import threading
+    import time
+    import rospkg
+
+    roots = [os.path.expanduser('~/Music/actmusic')]
+    workspaces = [p for p in rospkg.get_ros_paths() if 'src' in p]
+    if workspaces:
+        roots.append(os.path.join(workspaces[0], '..', '..', 'Music'))
+    playlist = []
+    for name, delay in cues:
+        if sys.version_info[0] == 2:
+            name = name.encode('utf-8')
+        candidates = [os.path.join(root, name) for root in roots]
+        path = next((p for p in candidates if os.path.isfile(p)), None)
+        if path is None:
+            raise IOError('Missing course audio file: %r' % name)
+        playlist.append((path, delay))
+
+    stop = threading.Event()
+    errors = []
+    def play():
+        try:
+            for path, delay in playlist:
+                if stop.is_set():
+                    break
+                player = subprocess.Popen(['play', '-q', path], close_fds=True)
+                try:
+                    while player.poll() is None and not stop.wait(0.05):
+                        pass
+                    if stop.is_set():
+                        break
+                    if player.returncode:
+                        raise RuntimeError('Audio player failed: %r' % path)
+                finally:
+                    if player.poll() is None:
+                        player.terminate()
+                        for unused in range(20):
+                            if player.poll() is not None:
+                                break
+                            time.sleep(0.05)
+                        if player.poll() is None:
+                            player.kill()
+                        player.wait()
+                if stop.wait(delay / 1000.0):
+                    break
+        except Exception as exc:
+            errors.append(exc)
+
+    worker = threading.Thread(target=play)
+    try:
+        worker.start()
+        yield
+        while worker.is_alive():
+            worker.join(0.1)
+            if rospy.is_shutdown():
+                raise rospy.ROSInterruptException('ROS shutdown')
+        if errors:
+            raise errors[0]
+    finally:
+        stop.set()
+        if worker.ident is not None:
+            worker.join()`;
+
+  function compile(project, {reportProgress = false, allowUnresolved = false} = {}) {
     const {ordered, detached, moduleChains} = inspectGraph(project);
-    const usedModuleIds = new Set(ordered.filter(n => n.type === "call_module").map(n => n.params.module_id));
+    const usedModuleIds = new Set(ordered.flatMap(moduleReferences));
     const executable = ordered.concat(Array.from(usedModuleIds, id => moduleChains.get(id)).flat());
-    const pythonModules = (project.modules || []).filter(m => m.kind === "python" && usedModuleIds.has(m.id));
+    const sourceFunctions = new Map();
+    const missing = new Set();
+    for (const node of executable) {
+      if (node.type !== "source_module") continue;
+      const p = node.params;
+      if (p.module_id !== undefined) {
+        usedModuleIds.add(p.module_id);
+        continue;
+      }
+      const source = p.ref && window.RobanSources?.get(p.ref);
+      if (!source || source.id !== p.ref) {
+        missing.add(p.name || p.ref);
+      } else if (!sourceFunctions.has(p.ref)) {
+        const symbol = "course_" + (sourceFunctions.size + 1) + "_" + source.entry;
+        sourceFunctions.set(p.ref, {source, symbol});
+      }
+    }
+    const unresolved = Array.from(missing);
+    const unresolvedMessage = "源码模块未选择执行函数：" + unresolved.join("、");
+    if (unresolved.length && !allowUnresolved) throw new Error(unresolvedMessage);
+    const usedModules = (project.modules || []).filter(m => usedModuleIds.has(m.id));
+    const pythonModules = usedModules.filter(m => m.kind === "python");
     const pythonMethods = new Set(pythonModules.flatMap(m => m.uses));
     const needsMoveTo = pythonMethods.has("move_joint") || pythonMethods.has("pose") ||
       executable.some(n => n.type === "move_joint" || n.type === "pose");
-    const usesMotion = needsMoveTo || pythonMethods.has("play_action") || executable.some(n => n.type === "call_action");
+    const usesCoursePoses = executable.some(node => node.type === "course_poses");
+    const usesCourseMusic = executable.some(node =>
+      (node.type === "course_tracks" || node.type === "course_poses") && node.params.music.length);
+    const usesMotion = needsMoveTo || usesCoursePoses || pythonMethods.has("play_action") ||
+      Array.from(sourceFunctions.values()).some(fn => fn.source.bodyMotion) ||
+      executable.some(n => n.type === "call_action" || n.type === "course_tracks");
     const lines = ["#!/usr/bin/env python", "# -*- coding: utf-8 -*-", "# RobanStudio · 经典 Roban / ROS 1 BodyHub"];
     if (project.name) lines.push("# 工程：" + commentText(project.name));
+    if (unresolved.length) {
+      // A copied preview must also stop before any earlier motion in the chain.
+      lines.push("# " + commentText(unresolvedMessage), "raise RuntimeError(" + pythonString(unresolvedMessage) + ")");
+    }
     lines.push("", "import rospy");
+    if (ordered.some(node => node.type === "if_bool")) lines.push("from std_msgs.msg import Bool");
     if (reportProgress) {
       lines.push("import signal", "import sys", "", "", "def report_node(index):",
         "    sys.stdout.write('@@ROBAN {\"event\":\"node\",\"index\":%d}\\n' % index)",
@@ -374,6 +585,16 @@
         "              for servo, angle in targets.items()}",
         "    play_tracks(tracks)");
     }
+    if (usesCoursePoses) lines.push("", "", `def play_course_poses(frames):
+    import os
+    import sys
+    import rospkg
+    scripts = os.path.join(rospkg.RosPack().get_path('ros_actions_node'), 'scripts')
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    from lejufunc import client_action
+    client_action.action(frames)`);
+    if (usesCourseMusic) lines.push("", "", courseMusicRuntime);
     const used = new Set(executable.filter(n => n.type === "call_action").map(n => n.params.action_id));
     for (const module of pythonModules) {
       for (const id of module.actionIds) used.add(id);
@@ -390,9 +611,73 @@
     if (pythonModules.length) {
       lines.push("", "", window.RobanPython.guard, "", window.RobanPythonRobot.runtime(pythonMethods));
     }
-    const moduleFunctions = new Map();
+    if (sourceFunctions.size) {
+      // Each course function can have its own module globals. Preserve the
+      // original name for recursion and isolate equal names across ROS files.
+      lines.push("", "", "def bind_course_function(function, original_name):",
+        "    from types import FunctionType",
+        "    scope = {'__builtins__': __builtins__, '__name__': function.__name__}",
+        "    bound = FunctionType(function.__code__, scope, original_name, function.__defaults__)",
+        "    scope[original_name] = bound",
+        "    return bound");
+      for (const {source, symbol} of sourceFunctions.values()) {
+        requireValue(/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(source.entry), "课程函数入口无效");
+        const signature = new RegExp("^def " + source.entry + "(?=\\s*\\()", "m");
+        requireValue(signature.test(source.source), "课程函数缺少入口 " + source.entry);
+        lines.push("", "", "# " + commentText(source.origin), source.source.trimEnd().replace(signature, "def " + symbol),
+          symbol + " = bind_course_function(" + symbol + ", '" + source.entry + "')");
+      }
+    }
+    const moduleFunctions = new Map(usedModules.map((m, index) => [
+      m.id, {symbol: "module_" + (index + 1), name: commentText(m.name)}
+    ]));
     function writeBlock(node, indent) {
       const p = node.params;
+      if (node.type === "source_module") {
+        if (p.module_id !== undefined) {
+          const fn = moduleFunctions.get(p.module_id);
+          lines.push(indent + fn.symbol + "()  # " + fn.name);
+        } else if (sourceFunctions.has(p.ref)) {
+          const fn = sourceFunctions.get(p.ref);
+          lines.push(indent + fn.symbol + "()  # " + commentText(fn.source.name));
+        } else {
+          lines.push(indent + "raise RuntimeError(" + pythonString("未选择执行函数的源码模块：" + (p.name || p.ref)) + ")");
+        }
+        return;
+      }
+      if (node.type === "course_tracks" || node.type === "course_poses") {
+        if (p.music.length) {
+          const cues = p.music.map(cue => "(" + pythonString(cue.file) + ", " + cue.delay_ms + ")");
+          lines.push(indent + "with course_audio([" + cues.join(", ") + "]):");
+          indent += "    ";
+        }
+        if (node.type === "course_tracks") {
+          lines.push(indent + "play_tracks(" + encodeTracks(p.tracks, indent.length) + ")");
+        } else {
+          lines.push(indent + "play_course_poses([");
+          for (const pose of p.sequence) {
+            lines.push(indent + "    ([" + pose.angles.join(", ") + "], " +
+              pose.duration_ms + ", " + pose.hold_ms + "),");
+          }
+          lines.push(indent + "])");
+        }
+        return;
+      }
+      if (node.type === "repeat" || node.type === "if_bool") {
+        const call = id => id == null ? "pass" : moduleFunctions.get(id).symbol + "()";
+        if (node.type === "repeat") {
+          lines.push(indent + "for _ in range(" + p.count + "):",
+            indent + "    if rospy.is_shutdown():",
+            indent + "        raise rospy.ROSInterruptException('ROS shutdown')",
+            indent + "    " + call(p.module_id));
+        } else {
+          lines.push(indent + "if rospy.wait_for_message(" + pythonString(p.topic) +
+            ", Bool, timeout=" + p.timeout_ms + " / 1000.0).data:",
+            indent + "    " + call(p.module_id));
+          if (p.else_module_id != null) lines.push(indent + "else:", indent + "    " + call(p.else_module_id));
+        }
+        return;
+      }
       if (node.type === "call_module") {
         const fn = moduleFunctions.get(p.module_id);
         lines.push(indent + fn.symbol + "()  # " + fn.name);
@@ -410,18 +695,14 @@
       }
     }
 
-    for (const module of project.modules || []) {
-      if (!usedModuleIds.has(module.id)) continue;
-      const symbol = "module_" + (moduleFunctions.size + 1);
-      const name = commentText(module.name);
-      moduleFunctions.set(module.id, {symbol, name});
+    for (const module of usedModules) {
+      const {symbol, name} = moduleFunctions.get(module.id);
       if (module.kind === "python") {
         const source = symbol + "_source", actions = symbol + "_actions", methods = symbol + "_uses";
         lines.push("", "", source + " = " + pythonString(module.source),
           actions + " = [" + module.actionIds.map(pythonString).join(", ") + "]",
           methods + " = [" + module.uses.map(pythonString).join(", ") + "]",
-          "if tuple(map(sorted, inspect_robot_source(" + source + "))) != (sorted(" + actions + "), sorted(" + methods + ")):",
-          "    raise ValueError('Python module dependencies do not match its source')",
+          "check_robot_dependencies(inspect_robot_source(" + source + "), " + actions + ", " + methods + ")",
           "", "", "def " + symbol + "():", "    # " + name);
         const entries = module.actionIds.map(id => pythonString(id) + ": " + functions.get(id).symbol);
         lines.push("    robot = ModuleRobot({" + entries.join(", ") + "})");
@@ -459,8 +740,8 @@
         : "        sys.exit(130)");
     else lines.push("    main()");
     lines.push("");
-    return {code: lines.join("\n"), ordered, detached};
+    return {code: lines.join("\n"), ordered, detached, unresolved};
   }
 
-  window.RobanCore = Object.freeze({validateProject, validateModule, validateTrackStructure, timeIncreases, compile, limits, jointName});
+  window.RobanCore = Object.freeze({validateProject, validateModule, validateTrackStructure, timeIncreases, compile, limits, jointName, moduleReferences});
 })();

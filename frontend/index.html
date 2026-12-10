@@ -18,6 +18,10 @@
   <script defer src="graph.js"></script>
   <script defer src="actions.js"></script>
   <script defer src="presets.js"></script>
+  <script defer src="course-data.js"></script>
+  <script defer src="course-examples.js"></script>
+  <script defer src="course-sources.js"></script>
+  <script defer src="course-groups.js"></script>
   <script defer src="robot-panel.js"></script>
   <script defer src="modules.js"></script>
   <script defer src="studio.js"></script>
@@ -34,7 +38,7 @@
     <button type="button" id="toggle-model-settings" class="top-tool" aria-controls="model-settings-panel" aria-expanded="false">API Key 设置</button>
   </nav>
   <input id="project-file" type="file" accept=".json,application/json" hidden>
-  <input id="action-file" type="file" accept=".json,application/json" hidden>
+  <input id="action-file" type="file" accept=".json,.tact,application/json" hidden>
 </header>
 <section id="model-settings-panel" class="model-settings" aria-labelledby="model-settings-heading" hidden>
   <h2 id="model-settings-heading" tabindex="-1">API Key 设置</h2>
@@ -43,7 +47,7 @@
 <main class="workspace">
   <aside class="toolbox" aria-label="编程工具箱">
     <div class="toolbox-title"><i data-icon="blocks"></i><h2>工具箱</h2></div>
-    <div class="side-tabs"><button id="tab-blocks" class="active" aria-pressed="true">程序块</button><button id="tab-actions" aria-pressed="false">动作库</button><button id="tab-modules" aria-pressed="false">模块库</button></div>
+    <div class="side-tabs"><button id="tab-groups" class="active" aria-pressed="true">动作组</button><button id="tab-blocks" aria-pressed="false">程序块</button><button id="tab-actions" aria-pressed="false">轨迹</button><button id="tab-modules" aria-pressed="false">模块库</button></div>
     <div id="shelf" class="shelf"></div>
     <div class="controller"><div class="board-icon"><i data-icon="cpu"></i></div><div><strong>经典 Roban</strong><small>BodyHub · 22 个关节</small></div></div>
   </aside>
@@ -77,7 +81,7 @@
     <div id="myblock-editor" hidden></div>
   </aside>
 </main>
-<footer class="statusbar"><span><i id="save-dot"></i><span id="save-status">本地工作区</span></span><span id="program-status"></span></footer>
+<footer class="statusbar"><span><i id="save-dot"></i><span id="save-status">本地工作区</span></span><span id="program-status" role="status"></span></footer>
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <dialog id="robot-dialog" aria-labelledby="robot-dialog-title">
   <div class="robot-dialog-head"><h2 id="robot-dialog-title">机器人连接</h2><button id="robot-close" type="button" aria-label="关闭连接设置">关闭</button></div>

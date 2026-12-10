@@ -2,6 +2,8 @@
   "use strict";
 
   const types = {call_action:"调用动作", wait:"等待", move_joint:"关节转到", pose:"同步姿态"};
+  const stepTypes = {...types, sdk_pose:"全身姿态帧", track_keyframe:"轨迹关键帧", course_music:"同步配乐", source_module:"模块"};
+  const jointIds = Array.from({length:22}, (_, index) => index + 1);
   const core = window.RobanCore;
   const modelChoices = new Map([
     ["https://api.openai.com", ["gpt-6.1-terra", "gpt-6.2-sol"]],
@@ -18,6 +20,19 @@
     btn.type = "button";
     btn.onclick = handler;
     return btn;
+  }
+  function copySourceButton(source, status) {
+    return button("复制源码", async () => {
+      try {
+        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(source.value);
+        else { source.select(); if (!document.execCommand("copy")) throw Error(); }
+        status.textContent = "源码已复制。";
+      } catch {
+        source.focus();
+        source.select();
+        status.textContent = "已选中源码，可使用系统复制快捷键。";
+      }
+    });
   }
   function field(text, control) {
     const label = element("label", "module-field");
@@ -43,7 +58,7 @@
     const input = element("input");
     input.type = "number";
     input.value = value;
-    input.min = min;
+    if (min !== undefined) input.min = min;
     if (max !== undefined) input.max = max;
     input.step = step;
     input.required = true;
@@ -222,10 +237,10 @@
     el.showModal();
   }
 
-  function open({id, original, steps:initial, capture, catalog, actionOptions, uid, onSave}) {
-    const title = original ? "编辑程序模块" : capture ? "封装程序模块" : "新建程序模块";
+  function open({id, original, steps:initial, capture, actionOptions, pythonModules = [], uid, onSave}) {
+    const title = original?.courseId ? "编辑动作组" : original ? "编辑程序模块" : capture ? "封装程序模块" : "新建程序模块";
     const el = dialog(title);
-    const form = element("form");
+    const form = element("form", "module-step-form");
     const name = element("input");
     name.required = true;
     name.value = original?.name ?? "";
@@ -237,84 +252,318 @@
     const header = element("div", "module-metadata");
     header.append(field("模块名称", name), field("模块说明", description));
 
+    if (original?.courseId && original.source) {
+      const source = original.source + (original.sourceVariable ? " · " + original.sourceVariable : "");
+      const origin = element("p", "field-note module-origin");
+      origin.append(element("span", "", "来源"), element("span", "", source));
+      header.append(origin);
+    }
     const steps = structuredClone(initial ?? []);
+    if (typeof original?.originalSource === "string" && original.originalSource &&
+        !(steps.length === 1 && steps[0].params?.source === original.originalSource)) {
+      const originalFile = element("details", "module-original");
+      const pre = element("pre", "module-original-source", original.originalSource);
+      pre.tabIndex = 0;
+      originalFile.append(element("summary", "", "查看原始文件"), pre);
+      header.append(originalFile);
+    }
+    const sourceDrafts = new WeakMap();
+    const pythonById = new Map(pythonModules.map(module => [module.id, module]));
+    function binding(p) {
+      if (p.ref) return window.RobanSources?.get(p.ref);
+      if (p.module_id) {
+        const module = pythonById.get(p.module_id);
+        if (module) return {name:module.name, source:module.source, entry:"run(robot)", origin:"工程模块库 · " + module.name};
+      }
+    }
+
     const stepList = element("div", "module-steps");
     const alert = element("p", "module-alert");
     alert.setAttribute("role", "status");
     const save = element("button", "module-primary", original ? "保存修改" : capture ? "封装并替换片段" : "保存并插入");
     save.type = "submit";
 
+    const pageSize = 24;
+    let page = 0;
+    const expanded = new Set();
+    const navigation = element("nav", "module-range");
+    navigation.setAttribute("aria-label", "动作组步骤分页");
+
     function definition(draftName, sequence) {
       const start = original?.nodes?.find(n => n.type === "start") || {id:uid("start"), type:"start", params:{}, x:40, y:80};
       const nodes = [start, ...sequence.map((s,i) => ({
-        id:s.id || uid("step"), type:s.type, params:s.params, x:start.x + (i + 1) * 196, y:start.y
+        ...s, id:s.id || uid("step"), x:start.x + (i + 1) * 196, y:start.y
       }))];
-      return {id, name:draftName, description:description.value.trim(), nodes,
-        edges:nodes.slice(1).map((n,i) => ({from:nodes[i].id, to:n.id}))};
+      const priorEdges = new Map(original?.edges?.map(edge => [edge.from, edge]));
+      const edges = nodes.slice(1).map((n,i) => {
+        const from = nodes[i].id;
+        const prior = priorEdges.get(from);
+        return prior?.to === n.id ? prior : {from, to:n.id};
+      });
+      return {...original, id, name:draftName, description:description.value.trim(), nodes, edges};
     }
 
-    function defaults(type) {
-      if (type === "wait") return {duration_ms:500};
-      if (type === "call_action") return {action_id:catalog[0].id};
-      if (type === "move_joint") return {joint_id:22,target_deg:0,duration_ms:800};
-      return {targets:[{joint_id:21,target_deg:0},{joint_id:22,target_deg:0}],duration_ms:800};
+    function defaults(type, index) {
+      switch (type) {
+        case "call_action": return {action_id:actionOptions[0]?.id ?? ""};
+        case "move_joint": return {joint_id:22, target_deg:0, duration_ms:800};
+        case "pose": return {targets:[{joint_id:21,target_deg:0},{joint_id:22,target_deg:0}], duration_ms:800};
+        case "sdk_pose": return {angles:Array(22).fill(0), duration_ms:800, hold_ms:0};
+        case "course_music": return {file:"", delay_ms:0};
+        case "source_module": return {name:"自定义函数", entry:"custom_step", source:"def custom_step():\n    pass\n"};
+        case "track_keyframe": {
+          const previous = steps[index-1];
+          const time = previous?.type === type ? previous.params.time_ms + 10 : 0;
+          return {time_ms:time, points:{"22":[0,[0,0],[0,0]]}};
+        }
+        default: return {duration_ms:500};
+      }
     }
-    function draw() {
-      stepList.replaceChildren();
-      steps.forEach((step,i) => {
-        const row = element("section", "module-step");
+    function insert(index) {
+      const step = {id:uid("step"), type:"wait", params:defaults("wait", index)};
+      steps.splice(index,0,step);
+      expanded.add(step);
+      page = Math.floor(index / pageSize);
+      draw();
+      stepList.querySelectorAll("details")[index % pageSize].scrollIntoView({block:"nearest"});
+    }
+
+    function stepText(step) {
+      const p = step.params;
+      switch (step.type) {
+        case "sdk_pose": return "到达 " + p.duration_ms + " ms · 停留 " + p.hold_ms + " ms";
+        case "track_keyframe": return p.time_ms + " ms · " + Object.keys(p.points).length + " 个关节";
+        case "course_music": return (p.file || "填写文件名") + " · 间隔 " + p.delay_ms + " ms";
+        case "source_module": {
+          const implementation = binding(p);
+          return implementation ? implementation.name : (p.name || p.ref || p.module_id || "源码") + " · 未选择执行函数";
+        }
+        case "call_action": return actionOptions.find(a => a.id === p.action_id)?.name || "";
+        case "pose": return p.targets.length + " 个关节 · " + p.duration_ms + " ms";
+        case "move_joint": return core.jointName(p.joint_id) + " · " + p.target_deg + "°";
+        default: return p.duration_ms + " ms";
+      }
+    }
+    function jointSelector(id, used, onChange) {
+      const available = jointIds.filter(n => n === id || !used.includes(n));
+      return select(available.map(n => [n, n + " · " + core.jointName(n)]), id, value => onChange(Number(value)));
+    }
+
+    function sourceEditor(body, step, update, rebuild) {
+      const p = step.params;
+      const implementation = binding(p);
+      const bound = Boolean(p.ref || p.module_id);
+      const panel = element("section", "module-source");
+      panel.setAttribute("aria-label", "模块");
+      const picker = element("select");
+      picker.add(new Option("未选择执行函数", ""));
+      function options(title, items, prefix) {
+        if (!items.length) return;
+        const group = element("optgroup");
+        group.label = title;
+        for (const item of items) group.append(new Option(item.name, prefix + item.id));
+        picker.append(group);
+      }
+      options("课程函数", window.RobanSources?.entries || [], "course:");
+      options("工程 MyBlock", pythonModules, "project:");
+      const selected = p.ref ? "course:" + p.ref : p.module_id ? "project:" + p.module_id : "";
+      if (bound && !implementation) picker.add(new Option("原执行函数已不可用", selected));
+      picker.value = selected;
+      picker.onchange = () => {
+        if (!bound) sourceDrafts.set(step, p);
+        if (picker.value.startsWith("course:")) step.params = {ref:picker.value.slice(7)};
+        else if (picker.value.startsWith("project:")) step.params = {module_id:picker.value.slice(8)};
+        else step.params = sourceDrafts.get(step) || (implementation ? {
+          name:implementation.name, origin:implementation.origin, entry:implementation.entry, source:implementation.source
+        } : defaults("source_module"));
+        rebuild();
+      };
+      panel.append(field("模块实现", picker));
+      if (bound && !implementation) {
+        panel.append(element("p", "field-note", "原执行函数已不可用。请在「模块实现」重新选择课程函数或工程 MyBlock。"));
+        body.append(panel);
+        return;
+      }
+
+      const data = implementation || p;
+      if (bound) {
+        const meta = element("p", "field-note course-source");
+        meta.textContent = [data.origin, data.entry && "入口 " + data.entry].filter(Boolean).join(" · ");
+        panel.append(meta);
+        if (p.module_id) panel.append(element("p", "field-note", "调用工程中的 MyBlock。在模块库编辑后，此处同步显示最新源码。"));
+      } else {
+        const info = element("div", "module-source-meta");
+        for (const [key, label] of [["name","模块名称"], ["origin","来源文件"], ["entry","入口函数"]]) {
+          const input = element("input");
+          input.value = p[key] || "";
+          input.required = key === "name";
+          input.oninput = () => { p[key] = input.value; update(); };
+          info.append(field(label, input));
+        }
+        panel.append(element("p", "field-note", "源码已保存。要导出或运行这一步，请在「模块实现」选择课程函数或工程 MyBlock，再保存。"), info);
+      }
+      const source = element("textarea", "module-step-source");
+      source.value = data.source || "";
+      source.rows = Math.min(15, Math.max(4, source.value.split("\n").length));
+      source.wrap = "off";
+      source.spellcheck = false;
+      source.autocapitalize = "off";
+      source.setAttribute("autocorrect", "off");
+      source.readOnly = bound;
+      source.required = !bound;
+      if (!bound) source.oninput = () => { p.source = source.value; };
+      const note = element("span", "field-note");
+      note.setAttribute("role", "status");
+      const actions = element("div", "module-source-actions");
+      actions.append(copySourceButton(source, note), note);
+      panel.append(field("Python 源码", source), actions);
+      body.append(panel);
+    }
+
+    function editParams(body, step, update, rebuild) {
+      const p = step.params;
+      function numeric(label, object, key, min, max, increment = "any") {
+        return numberField(label, object[key], min, max, increment, v => { object[key] = v; update(); });
+      }
+      function angle(label, id, object, key) {
+        return numeric(label, object, key, ...core.limits[id]);
+      }
+      function addJoint(used, add) {
+        const available = jointIds.filter(id => !used.includes(id));
+        if (!available.length) return;
+        const group = element("div", "module-target");
+        const joint = select(available.map(id => [id, id+" · "+core.jointName(id)]), available[0], () => {});
+        group.append(field("待添加关节", joint), button("添加关节", () => { add(Number(joint.value)); rebuild(); }));
+        body.append(group);
+      }
+      function targetRow(target, used, remove) {
+        const group = element("div", "module-target");
+        group.append(field("关节", jointSelector(target.joint_id, used, id => { target.joint_id=id; rebuild(); })),
+          angle("目标角度（°）", target.joint_id, target, "target_deg"));
+        if (remove && used.length > 1) group.append(button("移除关节", () => { remove(); rebuild(); }));
+        body.append(group);
+      }
+      if (step.type === "source_module") {
+        sourceEditor(body, step, update, rebuild);
+      } else if (step.type === "sdk_pose") {
+        body.append(numeric("到达时长（ms）",p,"duration_ms",0,undefined,1),
+          numeric("停留时长（ms）",p,"hold_ms",0,undefined,1));
+        const angles = element("div","module-target module-angles");
+        for (const id of jointIds) {
+          angles.append(angle(id + " · " + core.jointName(id) + "（°）", id, p.angles, id-1));
+        }
+        body.append(angles);
+      } else if (step.type === "track_keyframe") {
+        body.append(numeric("关键帧时间（ms）",p,"time_ms",0,undefined,10));
+        const used = Object.keys(p.points).map(Number);
+        for (const id of used) {
+          const point = p.points[id];
+          const group = element("fieldset","module-target");
+          const legend = element("legend", "", id + " · " + core.jointName(id));
+          group.append(legend, angle("目标角度（°）",id,point,0),
+            numeric("左控制点 Δt（ms）",point[1],0), numeric("左控制点 Δ角度（°）",point[1],1),
+            numeric("右控制点 Δt（ms）",point[2],0), numeric("右控制点 Δ角度（°）",point[2],1));
+          if (used.length > 1) group.append(button("移除关节", () => { delete p.points[id]; rebuild(); }));
+          body.append(group);
+        }
+        addJoint(used, id => { p.points[id] = [0,[0,0],[0,0]]; });
+      } else if (step.type === "course_music") {
+        const filename = element("input");
+        filename.required = true;
+        filename.maxLength = 255;
+        filename.value = p.file;
+        filename.placeholder = "例如：hello.wav";
+        filename.oninput = () => { p.file=filename.value; update(); };
+        body.append(field("机器人音频文件名",filename), numeric("播放后间隔（ms）",p,"delay_ms",0));
+      } else if (step.type === "call_action") {
+        body.append(field("动作",select(actionOptions.map(a => [a.id,a.name]),p.action_id,v => { p.action_id=v; update(); })));
+      } else {
+        if (step.type === "move_joint") targetRow(p,[]);
+        if (step.type === "pose") {
+          const used = p.targets.map(target => target.joint_id);
+          p.targets.forEach((target,index) => targetRow(target, used, () => p.targets.splice(index,1)));
+          addJoint(used, id => p.targets.push({joint_id:id,target_deg:0}));
+        }
+        const wait = step.type === "wait";
+        body.append(numeric(wait ? "等待时长（ms）" : "过渡时长（ms）",p,"duration_ms",wait ? 0 : 10,undefined,wait ? 1 : 10));
+      }
+    }
+
+    function stepRow(step, i) {
+      const row = element("details", "module-step");
+      const summary = element("summary");
+      const number = element("span", "module-step-number", String(i + 1));
+      const kind = element("span", "module-step-kind");
+      const description = element("span", "module-step-description");
+      summary.append(number, kind, description);
+      row.append(summary);
+      function update() {
+        kind.textContent = stepTypes[step.type];
+        description.textContent = stepText(step);
+        summary.setAttribute("aria-label", "第 " + (i + 1) + " 步，" + kind.textContent + "，" + description.textContent);
+      }
+      const editor = element("div", "module-step-editor");
+      function rebuild() {
+        update();
+        editor.replaceChildren();
         const line = element("div", "module-step-head");
-        const type = select(Object.entries(types), step.type, value => { step.type = value; step.params = defaults(value); draw(); });
-        type.setAttribute("aria-label", "第 " + (i + 1) + " 步类型");
-        const up = button("↑", () => { [steps[i-1],steps[i]] = [steps[i],steps[i-1]]; draw(); });
-        const down = button("↓", () => { [steps[i],steps[i+1]] = [steps[i+1],steps[i]]; draw(); });
-        up.disabled = i === 0; down.disabled = i + 1 === steps.length;
+        const choices = Object.entries(stepTypes).filter(([key]) => key !== "call_action" || actionOptions.length);
+        const type = select(choices, step.type, value => { step.type=value; step.params=defaults(value,i); rebuild(); });
+        type.setAttribute("aria-label", "第 " + (i+1) + " 步类型");
+        function move(to) {
+          [steps[to],steps[i]] = [steps[i],steps[to]];
+          page = Math.floor(to / pageSize);
+          draw();
+        }
+        const up = button("↑", () => move(i - 1));
+        const down = button("↓", () => move(i + 1));
+        up.disabled = i === 0;
+        down.disabled = i + 1 === steps.length;
         up.setAttribute("aria-label","上移第 " + (i+1) + " 步");
         down.setAttribute("aria-label","下移第 " + (i+1) + " 步");
-        line.append(element("span", "", String(i+1)), type, up, down, button("移除", () => { steps.splice(i,1); draw(); }));
-        row.append(line);
-        const body = element("div", "module-params");
-        const p = step.params;
-        function targetFields(target, used) {
-          const ids = Array.from({length:22}, (_,n) => n+1).filter(n => n === target.joint_id || !used.includes(n));
-          const joint = select(ids.map(n => [n,n+" · "+core.jointName(n)]), target.joint_id, value => {
-            target.joint_id = Number(value);
-            draw();
-          });
-          const [lo,hi] = core.limits[target.joint_id];
-          return [field("关节",joint), numberField("目标角度（°）",target.target_deg,lo,hi,"any",v => { target.target_deg = v; })];
-        }
-        if (step.type === "call_action") {
-          body.append(field("动作",select(actionOptions.map(a => [a.id,a.name]),p.action_id,v => { p.action_id=v; })));
+        line.append(type, up, down, button("在下方插入", () => insert(i+1)),
+          button("移除步骤", () => { expanded.delete(step); steps.splice(i,1); draw(); }));
+        const body = element("div","module-params");
+        editParams(body,step,update,rebuild);
+        editor.append(line, body);
+      }
+      row.addEventListener("toggle", () => {
+        if (row.open) {
+          expanded.add(step);
+          if (!editor.hasChildNodes()) rebuild();
+          if (!editor.parentNode) row.append(editor);
         } else {
-          if (step.type === "move_joint") body.append(...targetFields(p,[]));
-          if (step.type === "pose") {
-            const used = p.targets.map(t=>t.joint_id);
-            p.targets.forEach((t,j) => {
-              const group = element("div","module-target");
-              const remove = button("移除关节", () => { p.targets.splice(j,1); draw(); });
-              remove.disabled = used.length === 1;
-              group.append(...targetFields(t,used), remove);
-              body.append(group);
-            });
-            const add = button("添加关节", () => {
-              const joint_id = Array.from({length:22},(_,n)=>n+1).find(n=>!used.includes(n));
-              p.targets.push({joint_id,target_deg:0}); draw();
-            });
-            add.disabled = used.length === 22;
-            body.append(add);
-          }
-          const wait = step.type === "wait";
-          body.append(numberField(wait?"等待时长（ms）":"过渡时长（ms）",p.duration_ms,wait?0:10,undefined,wait?1:10,v=>{p.duration_ms=v;}));
+          expanded.delete(step);
+          editor.remove();
+          editor.replaceChildren();
         }
-        row.append(body); stepList.append(row);
       });
+      update();
+      row.open = expanded.has(step);
+      return row;
+    }
+    function draw() {
+      const totalPages = Math.max(1, Math.ceil(steps.length/pageSize));
+      page = Math.min(page,totalPages - 1);
+      const start = page * pageSize;
+      stepList.replaceChildren(...steps.slice(start,start+pageSize).map((step,i) => stepRow(step,start+i)));
+      navigation.replaceChildren();
+      if (totalPages <= 1) return;
+      const jump = select(Array.from({length:totalPages}, (_,n) =>
+        [n, (n*pageSize+1) + "–" + Math.min((n+1)*pageSize,steps.length)]), page, n => { page = Number(n); draw(); });
+      const previous = button("上一页", () => { page--; draw(); });
+      const next = button("下一页", () => { page++; draw(); });
+      previous.disabled = page === 0;
+      next.disabled = page === totalPages - 1;
+      navigation.append(field("显示步骤",jump), previous, next);
     }
 
-    const add = button("＋ 添加步骤", () => { steps.push({id:uid("step"),type:"wait",params:defaults("wait")}); draw(); });
+    const add = button("＋ 添加步骤", () => insert(steps.length));
     const footer = element("div", "module-buttons");
     footer.append(button("取消", () => el.close()), save);
-    form.append(header, element("h3", "", "执行步骤"), stepList, add, alert, footer);
+    const sequence = element("section", "module-sequence");
+    sequence.append(element("h3", "", "执行步骤"), navigation, stepList, add);
+    form.append(header, sequence, alert, footer);
     form.onsubmit = event => {
       event.preventDefault();
       if (!steps.length) { alert.textContent = "请至少添加一个步骤。"; return; }
@@ -343,7 +592,9 @@
     for (const [example, meaning] of methods) {
       const term = element("dt");
       term.append(element("code", "", example));
-      list.append(term, element("dd", "", meaning));
+      const entry = element("div");
+      entry.append(term, element("dd", "", meaning));
+      list.append(entry);
     }
     details.append(list, element("p", "", "相机话题默认为 /camera/color/image_raw。关节运动时长按 10 毫秒递增。"));
     if (actions.length) {
@@ -362,9 +613,8 @@
     const template = "def run(robot):\n    pass\n";
     const form = element("form", "myblock-form");
     const name = element("input");
-    name.required = true;
-    name.placeholder = "例如：识别红球后举手";
-    name.value = original?.name ?? "";
+    name.readOnly = true;
+    name.placeholder = "从 Python 源码读取";
     const description = element("textarea");
     description.rows = 2;
     description.value = original?.description ?? "";
@@ -377,7 +627,8 @@
     source.autocapitalize = "off";
     source.wrap = "off";
     source.setAttribute("autocorrect", "off");
-    const initial = {name:name.value, description:description.value, source:source.value};
+    name.value = source.value === template ? "run" : (original?.name ?? "");
+    const initial = {description:description.value, source:source.value};
     source.addEventListener("beforeinput", event => {
       if (!event.cancelable || event.isComposing ||
           !["insertLineBreak","insertParagraph"].includes(event.inputType)) return;
@@ -397,29 +648,22 @@
         source.dispatchEvent(new Event("input", {bubbles:true}));
       }
     });
+    const offlineMessage = "校验与保存需要本机工作台。请在 RobanStudio 目录运行 python3 backend/server.py，再打开终端显示的地址。";
+    const status = element("p", "myblock-status", localService ? "" : offlineMessage);
+    status.setAttribute("role", "status");
     const sourceBar = element("div", "myblock-source-bar");
     const sourceLabel = element("label", "", "Python 源码");
     sourceLabel.htmlFor = source.id;
-    sourceBar.append(sourceLabel, button("复制源码", async () => {
-      try {
-        if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(source.value);
-        else { source.select(); if (!document.execCommand("copy")) throw Error(); }
-        status.textContent = "源码已复制。";
-      } catch {
-        source.focus();
-        source.select();
-        status.textContent = "已选中源码，可使用系统复制快捷键。";
-      }
-    }));
+    sourceBar.append(sourceLabel, copySourceButton(source, status));
+    const sourceField = element("div", "myblock-source-field");
+    sourceField.append(sourceBar, source);
 
     const actions = element("div", "myblock-actions");
     const check = button("校验代码", () => validate(false));
     const save = element("button", "module-primary", original ? "保存修改" : "保存并插入");
     save.type = "submit";
     actions.append(button("取消", onClose), check, save);
-    const offlineMessage = "校验与保存需要本机工作台。请在 RobanStudio 目录运行 python3 backend/server.py，再打开终端显示的地址。";
-    const status = element("p", "myblock-status", localService ? "" : offlineMessage);
-    status.setAttribute("role", "status");
+
     const author = element("details", "myblock-author");
     author.open = ai;
     const intent = element("textarea");
@@ -438,11 +682,53 @@
     const authorBody = element("div", "myblock-author-body");
     authorBody.append(field("任务要求", intent), authorActions, generationStatus);
     author.append(element("summary", "", "AI 编写"), authorBody);
-    form.append(author, field("模块名称", name), sourceBar, source, field("模块说明（选填）", description),
+    form.append(author, field("模块名称（入口函数名）", name), sourceField, field("模块说明（选填）", description),
       actions, status, robotReference(actionOptions));
     host.replaceChildren(form);
 
-    let pending = null, generating = false, generatedName = "";
+    let pending = null, generating = false, inspection = null, previewTimer;
+    function clearInspection() {
+      clearTimeout(previewTimer);
+      inspection?.controller.abort();
+      inspection = null;
+    }
+    async function readMetadata(code, signal) {
+      const response = await fetch("/api/modules/validate", {
+        method:"POST", signal, headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({source:code, actions:actionOptions})
+      });
+      if (!response.headers.get("Content-Type")?.includes("application/json"))
+        throw new Error("未收到校验结果，请检查 RobanStudio 本机服务。");
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "代码校验失败。");
+      if (!result.entrypoint || typeof result.entrypoint !== "string" ||
+          !Array.isArray(result.actionIds) || !Array.isArray(result.uses))
+        throw new Error("本机服务未返回有效的入口函数和模块依赖。");
+      return result;
+    }
+    function inspect() {
+      if (!inspection || inspection.controller.signal.aborted) {
+        const controller = new AbortController();
+        inspection = {controller, result:readMetadata(source.value, controller.signal)};
+      }
+      return inspection;
+    }
+    function scheduleNamePreview() {
+      clearInspection();
+      name.value = "";
+      if (!localService || !source.value.trim()) return;
+      previewTimer = setTimeout(async () => {
+        const job = inspect();
+        try {
+          const result = await job.result;
+          if (inspection === job) name.value = result.entrypoint;
+        } catch {
+          if (inspection === job) inspection = null;
+        }
+      }, 450);
+    }
+    source.addEventListener("input", scheduleNamePreview);
+    if (localService && original && source.value !== template) scheduleNamePreview();
     function hasSource() {
       return Boolean(source.value.trim() && source.value.trim() !== template.trim());
     }
@@ -484,12 +770,11 @@
         if (pending !== request) return;
         if (!response.ok) throw new Error(result.error || "模块编写失败。");
         if (result.kind !== "python" || typeof result.source !== "string" || !result.source.trim()
-            || typeof result.name !== "string" || !result.name.trim())
+            || typeof result.entrypoint !== "string" || !result.entrypoint)
           throw new Error("模型未返回完整的 Python 模块。");
+        clearInspection();
         source.value = result.source;
-        if (!name.value.trim() || name.value === generatedName) {
-          generatedName = name.value = result.name.trim();
-        }
+        name.value = result.entrypoint;
         if (!description.value.trim()) description.value = task;
         intent.value = "";
         generationStatus.textContent = "源码已更新，可编辑或继续提出修改要求。";
@@ -512,43 +797,37 @@
     });
     async function validate(commit) {
       if (pending || !localService) return;
-      const title = name.value.trim();
-      if (commit && !title) { name.focus(); status.textContent = "请输入模块名称。"; return; }
       const code = source.value;
       if (!code.trim()) { source.focus(); status.textContent = "请输入 Python 源码。"; return; }
-      const request = new AbortController();
+      clearTimeout(previewTimer);
+      const job = inspect();
+      const request = job.controller;
       setPending(request);
       status.textContent = "正在校验代码…";
       try {
-        const response = await fetch("/api/modules/validate", {
-          method:"POST", signal:request.signal, headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({source:code, actions:actionOptions})
-        });
-        if (!response.headers.get("Content-Type")?.includes("application/json"))
-          throw new Error("未收到校验结果，请检查 RobanStudio 本机服务。");
-        const result = await response.json();
+        const result = await job.result;
         if (request !== pending) return;
-        if (!response.ok) throw new Error(result.error || "代码校验失败。");
-        if (!Array.isArray(result.actionIds) || !Array.isArray(result.uses))
-          throw new Error("本机服务返回的模块依赖无效。");
+        name.value = result.entrypoint;
         if (commit) {
-          onSave({id, kind:"python", name:title, description:description.value.trim(),
+          onSave({id, kind:"python", name:result.entrypoint, description:description.value.trim(),
             source:code, actionIds:result.actionIds, uses:result.uses});
           onClose();
         } else status.textContent = "代码校验通过。";
       } catch (error) {
+        if (inspection === job) inspection = null;
         if (request === pending) status.textContent = error.message;
       } finally {
         if (request === pending) setPending(null);
       }
     }
     return {
-      focus() { (original ? source : name).focus({preventScroll:true}); },
+      focus() { source.focus({preventScroll:true}); },
       focusAI() { author.open = true; intent.focus({preventScroll:true}); },
       isDirty() {
-        return Boolean(intent.value.trim()) || name.value !== initial.name || description.value !== initial.description || source.value !== initial.source;
+        return Boolean(intent.value.trim()) || description.value !== initial.description || source.value !== initial.source;
       },
       dispose() {
+        clearInspection();
         pending?.abort();
         pending = null;
         form.remove();

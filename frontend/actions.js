@@ -40,6 +40,45 @@
       (Date.now().toString(36) + "_" + Math.random().toString(36).slice(2)));
   }
 
+  // In the course .tact format, keyframe and CP x coordinates use 10 ms ticks.
+  // Each servo keeps its own two handles, including their original angle precision.
+  function tactTracks(file) {
+    if (!Array.isArray(file?.frames) || !file.frames.length) {
+      throw new Error(".tact 文件缺少动作帧 frames");
+    }
+    if (file.musics !== undefined && (!Array.isArray(file.musics) || file.musics.length)) {
+      throw new Error("当前动作组只保存关节轨迹，请先在原编辑器中导出无配乐的 .tact 文件");
+    }
+    const tracks = {};
+    let previousTick = -1;
+    for (const [index, frame] of file.frames.entries()) {
+      const label = ".tact 第 " + (index + 1) + " 帧";
+      if (!Number.isSafeInteger(frame?.keyframe) || frame.keyframe <= previousTick ||
+          !Number.isSafeInteger(frame.keyframe * 10)) {
+        throw new Error(label + "的 keyframe 必须是递增的非负整数");
+      }
+      previousTick = frame.keyframe;
+      if (!Array.isArray(frame.servos) || !frame.servos.length || frame.servos.length > 22) {
+        throw new Error(label + "的 servos 需要按编号排列 1 至 22 个关节位置");
+      }
+      frame.servos.forEach((angle, offset) => {
+        if (angle === null) return;
+        const id = String(offset + 1);
+        const cp = frame.attribute?.[id]?.CP;
+        if (!Number.isFinite(angle) || !Array.isArray(cp) || cp.length !== 2 ||
+            !cp.every(pair => Array.isArray(pair) && pair.length === 2 &&
+              pair.every(Number.isFinite) && Number.isFinite(pair[0] * 10))) {
+          throw new Error(label + "的 " + id + " 号舵机需要有限角度和两个 CP 控制点");
+        }
+        const [left, right] = cp;
+        (tracks[id] ??= []).push([[frame.keyframe * 10, angle],
+          [left[0] * 10, left[1]], [right[0] * 10, right[1]]]);
+      });
+    }
+    if (!Object.keys(tracks).length) throw new Error(".tact 文件中没有设置任何舵机角度");
+    return tracks;
+  }
+
   function frameProblem(frame, previousTime, id) {
     if (!Array.isArray(frame) || frame.length !== 3 ||
         frame.some(pair => !Array.isArray(pair) || pair.length !== 2 || !pair.every(Number.isFinite))) {
@@ -71,7 +110,7 @@
     activeDialog = dialog;
     const titleId = "ra-dialog-title";
     dialog.setAttribute("aria-labelledby", titleId);
-    const heading = element("h2", "", options.imported ? "导入动作" : original ? "编辑封装动作" : "创建封装动作");
+    const heading = element("h2", "", options.groupImport ? "导入动作组" : options.imported ? "导入动作" : original ? "编辑封装动作" : "创建封装动作");
     heading.id = titleId;
     const header = element("header", "ra-header");
     const back = button("关闭", "ra-quiet", () => dialog.close());
@@ -90,7 +129,7 @@
     alert.setAttribute("role", "alert");
     const footer = element("footer", "ra-footer");
     const footerButtons = element("div", "ra-footer-buttons");
-    const save = button("保存动作", "ra-primary", () => {
+    const save = button(options.groupImport ? "保存动作组" : "保存动作", "ra-primary", () => {
       attempted = true;
       const issue = validate();
       if (issue) {
@@ -324,5 +363,5 @@
     if (!original) name.focus();
   }
 
-  window.RobanActions = { open };
+  window.RobanActions = { open, tactTracks };
 })();

@@ -74,7 +74,7 @@ def _robot_literal(node):
         _robot_error(node, u'模块常量和参数默认值须为字面值；计算请写入函数')
 
 
-def _robot_signature(fn):
+def _robot_signature(fn, reserved):
     args = fn.args
     names = [getattr(a, 'arg', getattr(a, 'id', None)) for a in args.args]
     if (fn.decorator_list or args.vararg or args.kwarg or getattr(args, 'kwonlyargs', [])
@@ -84,6 +84,9 @@ def _robot_signature(fn):
         _robot_error(fn, u'请使用兼容 ROS Python 2.7 的普通函数定义')
     if fn.name == 'run' and (names != ['robot'] or args.defaults):
         _robot_error(fn, u'入口须为 def run(robot)')
+    for name in names:
+        if name.startswith('__') or name in reserved and name != 'robot':
+            _robot_error(fn, u'函数参数与接口或函数名冲突')
     for value in args.defaults:
         _robot_literal(value)
     return names
@@ -107,9 +110,6 @@ def _robot_imports(node):
 
 
 def _robot_inspect_body(fn, imports, functions, reserved, actions, uses):
-    for name in _robot_signature(fn):
-        if name.startswith('__') or name in reserved and name != 'robot':
-            _robot_error(fn, u'函数参数与接口或函数名冲突')
     nodes = [n for stmt in fn.body for n in ast.walk(stmt)]
     called = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
     builtins = set(_ROBOT_FUNCTIONS) | {'range'}
@@ -208,24 +208,38 @@ def _robot_tree(source):
             if name.startswith('__') or name in reserved:
                 _robot_error(stmt, u'重复或保留的名称：' + name)
             reserved.add(name)
-    if 'run' not in functions:
-        raise ValueError(u'MyBlock 须以 def run(robot): 定义入口')
     actions, uses = set(), set()
+    candidates = []
     for stmt in tree.body:
         if isinstance(stmt, ast.FunctionDef):
+            parameters = _robot_signature(stmt, reserved)
+            if parameters == ['robot'] and not stmt.args.defaults and not stmt.name.startswith('_'):
+                candidates.append(stmt.name)
             _robot_inspect_body(stmt, imports, functions, reserved, actions, uses)
+    if 'run' in candidates:
+        entrypoint = 'run'
+    elif len(candidates) == 1:
+        entrypoint = candidates[0]
+    elif candidates:
+        raise ValueError(u'找到多个接受 robot 的入口：%s。请将辅助函数改为以下划线开头，或用 def run(robot): 指定入口' % u'、'.join(candidates))
+    else:
+        raise ValueError(u'请定义一个公开入口，例如 def wave_hand(robot):，仅接受一个 robot 参数')
     compile(tree, '<Roban module>', 'exec', _ROBOT_FLAGS, True)
-    return tree, imports, sorted(actions), sorted(uses)
+    return tree, imports, {'entrypoint': entrypoint, 'actionIds': sorted(actions), 'uses': sorted(uses)}
 
 
 def inspect_robot_source(source):
-    return _robot_tree(source)[2:]
+    return _robot_tree(source)[2]
+
+
+def check_robot_dependencies(metadata, action_ids, uses):
+    if metadata['actionIds'] != sorted(action_ids) or metadata['uses'] != sorted(uses):
+        raise ValueError('Python module dependencies do not match its source')
 
 
 def run_robot_module(source, robot, action_ids, uses):
-    tree, imports, referenced, methods = _robot_tree(source)
-    if referenced != sorted(action_ids) or methods != sorted(uses):
-        raise ValueError('Module dependencies do not match its source')
+    tree, imports, metadata = _robot_tree(source)
+    check_robot_dependencies(metadata, action_ids, uses)
     import importlib
     import time
     import sys
@@ -290,7 +304,7 @@ def run_robot_module(source, robot, action_ids, uses):
     for local, (module, member) in imports.items():
         scope[local] = getattr(packages[module], member) if member is not None else packages[module]
     eval(compile(ast.fix_missing_locations(tree), '<Roban module>', 'exec', _ROBOT_FLAGS, True), scope, scope)
-    scope['run'](robot)`;
+    scope[metadata['entrypoint']](robot)`;
   if (typeof window !== "undefined") window.RobanPython = Object.freeze({guard});
   if (typeof module !== "undefined" && module.exports) module.exports = {guard};
 })();

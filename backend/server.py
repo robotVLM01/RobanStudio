@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from import_action import extract_action
+from import_action import describe_course_group, extract_course_action
 from llm import GenerationError, ModelSettings, generate_module
 from robot_ssh import RobotSSH, target_fields
 
@@ -17,7 +17,7 @@ from robot_ssh import RobotSSH, target_fields
 BACKEND = Path(__file__).resolve().parent
 FRONTEND = BACKEND.parent / "frontend"
 STATIC = frozenset(("index.html", "core.js", "python-guard.js", "python-robot.js", "studio.js", "actions.js", "graph.js",
-                    "presets.js", "robot-panel.js", "studio.css", "graph.css",
+                    "presets.js", "course-data.js", "course-examples.js", "course-sources.js", "course-groups.js", "robot-panel.js", "studio.css", "graph.css",
                     "actions.css", "robot-panel.css", "modules.js", "modules.css", "fields.css"))
 MAX_PROJECT_BYTES = 4 * 1024 * 1024
 ACTIVE = {"connecting", "uploading", "running", "stopping", "unknown"}
@@ -210,9 +210,13 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path == "/api/modules/generate":
                 status = generate_module(body, self.server.studio.model_settings, validate_module, authoring_reference)
             elif self.path == "/api/import-action":
-                if set(body) != {"source"} or not isinstance(body["source"], str):
-                    raise ValueError("请选择包含动作轨迹的 Python 文件")
-                status = {"tracks": extract_action(body["source"])}
+                if set(body) == {"source", "filename"}:
+                    status = describe_course_group(body["source"], body["filename"])
+                elif set(body) == {"source"}:
+                    status = extract_course_action(body["source"])
+                else:
+                    raise ValueError("请选择包含动作步骤的 Python 文件")
+
             else:
                 status = self.server.studio.command(self.path.split("/")[-1], body)
         except GenerationError as error:

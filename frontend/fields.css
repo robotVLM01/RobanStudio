@@ -1,4 +1,4 @@
-/* Size editable fields to their rendered text, including CJK and pasted values. */
+/* Compact controls follow their text. The MyBlock editor uses full-width fields. */
 #project-name,
 #robot-form input,
 .ra-dialog .ra-field input,
@@ -36,8 +36,7 @@
   #robot-form input,
   .ra-dialog .ra-field input,
   .field .unit-input input,
-  .module-field :is(input, textarea),
-  .myblock-form .module-field :is(input, textarea) {
+  :where(.module-dialog, .model-settings) .module-field :is(input, textarea) {
     field-sizing: content;
     inline-size: auto;
     min-inline-size: min(6rem, 100%);
@@ -78,8 +77,8 @@
     max-width: 100%;
   }
 
-  .module-field textarea,
-  .myblock-form .module-field textarea {
+  .module-field textarea {
+    field-sizing: content;
     min-inline-size: min(10rem, 100%);
     min-block-size: 3.4em;
     max-block-size: min(16rem, 40vh);

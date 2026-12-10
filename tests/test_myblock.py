@@ -38,7 +38,26 @@ class MyBlockTests(unittest.TestCase):
         source = ("def run(robot):\n    x = 1 / 0\n    robot.wait_for_ball('red')\n"
                   "    robot.play_action('raise')\n    robot.play_action('raise')\n")
         status, data = self.validate(source, [{"id": "raise", "name": "举手"}])
-        self.assertEqual((status, data), (200, {"actionIds": ["raise"], "uses": ["play_action", "wait_for_ball"]}))
+        self.assertEqual((status, data), (200, {"entrypoint": "run", "actionIds": ["raise"], "uses": ["play_action", "wait_for_ball"]}))
+
+    def test_named_entrypoint_and_legacy_run_priority(self):
+        source = ("def _prepare(robot):\n    pass\n"
+                  "def wave_hand(\n    robot\n):\n    _prepare(robot)\n")
+        for code, expected in ((source, "wave_hand"),
+                               (source + "def run(robot):\n    wave_hand(robot)\n", "run")):
+            with self.subTest(expected=expected):
+                status, data = self.validate(code)
+                self.assertEqual((status, data.get("entrypoint")), (200, expected))
+
+    def test_invalid_or_ambiguous_entrypoint(self):
+        for code, reason in (("def wave(robot):\n    pass\ndef stand(robot):\n    pass", "多个"),
+                             ("def wave(robot=None):\n    pass", "入口"),
+                             ("def _wave(robot):\n    pass", "入口"),
+                             ("def run():\n    pass\ndef wave(robot):\n    pass", "run(robot)")):
+            with self.subTest(code=code):
+                status, data = self.validate(code)
+                self.assertEqual(status, 400)
+                self.assertIn(reason, data["error"])
 
     def test_reports_line_for_invalid_source(self):
         for code in ("def run(robot):\n    robot.wait_ms(", "def run(robot):\n    robot.missing()"):

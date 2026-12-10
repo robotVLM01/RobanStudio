@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const test = require("node:test");
 
 global.window = {};
@@ -6,6 +8,18 @@ require("../frontend/core.js");
 require("../frontend/presets.js");
 
 const { include, presets, groups } = window.RobanPresets;
+
+test("downloaded Roban gestures retain the original course coordinates and source names", () => {
+  const course = groups([])[0].entries.map(entry => entry.action);
+  for (const name of ["举手", "伸展手臂", "点头", "鞠躬"]) {
+    const preset = course.find(action => action.name === name);
+    const filename = path.join(__dirname, "fixtures", "course-actions", name + ".json");
+    assert.deepEqual(preset.tracks, JSON.parse(fs.readFileSync(filename, "utf8")));
+    assert.equal(preset.source, "ros_actions_node/scripts/" + name + ".py");
+    assert.ok(preset.sourceVariable.endsWith("_frames"));
+  }
+  assert.equal(new Set(presets.map(preset => preset.id)).size, presets.length);
+});
 
 test("each bundled preset compiles in a self-contained project", () => {
   for (const preset of presets) {
@@ -45,9 +59,9 @@ test("the combined library shows unused presets and reuses saved copies under th
   const modified = {id: bow.id, name: bow.name, tracks: {"22": [[[1000, 1], [0, 0], [0, 0]]]}};
   const saved = {id: "old-project-id", name: bow.name, tracks: structuredClone(bow.tracks)};
   const actions = [modified, saved];
-  const [builtins, custom] = groups(actions);
-  assert.equal(groups([])[0].entries.length, presets.length);
-  assert.equal(builtins.entries.length, presets.length);
+  const [course, builtins, custom] = groups(actions);
+  assert.equal(course.entries.length + builtins.entries.length, presets.length);
+  assert.equal(course.entries.every(entry => entry.action.source.startsWith("ros_actions_node/")), true);
   assert.equal(builtins.entries[0].actionId, saved.id);
   assert.equal(builtins.entries[1].actionId, undefined);
   assert.deepEqual(custom.entries.map(choice => choice.actionId), [modified.id]);
