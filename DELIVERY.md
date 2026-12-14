@@ -2,7 +2,7 @@
 
 三个子任务补丁已从各任务 merge-patch 文档读取，patch -p1 试应用和正式应用均成功，无冲突。ROB-2补丁修复静态解析作用域并增加真实动作导入回归；ROB-3增加四类积木库、重复模块与ROS Bool条件模块；ROB-4修复模型设置非对象输入校验。
 
-启动：Python3.8+、Node18+、OpenSSH；源码根目录运行 python3 backend/server.py，浏览器打开 http://127.0.0.1:8765/。
+在源码根目录用 Python 3.8+ 运行 `python backend/server.py`，浏览器打开 http://127.0.0.1:8765/。本机编译需要 Node.js 18+，连接机器人时用 `python -m pip install paramiko` 安装 SSH 依赖。
 示例：examples/student-flow.roban.json 为举手→等待1秒→手写源码模块（并非真实模型生成）；examples/imported-nod.roban.json 为真实点头。随附同名Python。
 
 验证分层：

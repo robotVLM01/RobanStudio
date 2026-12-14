@@ -1,28 +1,28 @@
 // Source modules adapted from the downloaded ROS course. Only registered
 // functions execute inside a Studio program. Standalone scripts stay inspectable.
 (() => {
-  "use strict";
-  const root = "ros_actions_node/scripts/";
-  const entries = [], groups = [];
-  const functions = new Map(), byDigest = new Map();
+    "use strict";
+    const root = "ros_actions_node/scripts/";
+    const entries = [], groups = [];
+    const functions = new Map(), byDigest = new Map();
 
-  function register(id, name, file, sourceVariable, source) {
-    const item = Object.freeze({id, name, entry: id, origin: root + file, sourceVariable, source});
-    entries.push(item);
-    functions.set(id, item);
-  }
-  function group(courseId, name, file, category, digest, steps) {
-    const item = {courseId, name, source: root + file, category, steps};
-    groups.push(item);
-    if (digest) byDigest.set(digest, item);
-  }
-  function wait(duration_ms) { return {type: "wait", params: {duration_ms}}; }
-  function call(ref) { return {type: "source_module", params: {ref}}; }
-  function original(name, file, entry, source) {
-    return {type: "source_module", params: {name, origin: root + file, entry, source}};
-  }
+    function register(id, name, file, sourceVariable, source) {
+        const item = Object.freeze({id, name, entry: id, origin: root + file, sourceVariable, source});
+        entries.push(item);
+        functions.set(id, item);
+    }
+    function group(courseId, name, file, category, digest, steps) {
+        const item = {courseId, name, source: root + file, category, steps};
+        groups.push(item);
+        if (digest) byDigest.set(digest, item);
+    }
+    function wait(duration_ms) { return {type: "wait", params: {duration_ms}}; }
+    function call(ref) { return {type: "source_module", params: {ref}}; }
+    function original(name, file, entry, source) {
+        return {type: "source_module", params: {name, origin: root + file, entry, source}};
+    }
 
-  register("detect_and_speak_digits", "识别数字并播报", "数字识别并播报.py", "detect_digits / speak", String.raw`def detect_and_speak_digits():
+    register("detect_and_speak_digits", "识别数字并播报", "数字识别并播报.py", "detect_digits / speak", String.raw`def detect_and_speak_digits():
     import json
     import sys
     import traceback
@@ -212,7 +212,7 @@
         rospy.logwarn("No valid digit detection result")
 `);
 
-  register("analyse_and_speak_face", "分析人脸并播报", "人脸识别并播报.py", "analyse_face / speak", String.raw`def analyse_and_speak_face():
+    register("analyse_and_speak_face", "分析人脸并播报", "人脸识别并播报.py", "analyse_face / speak", String.raw`def analyse_and_speak_face():
     import json
     import sys
     import traceback
@@ -343,7 +343,7 @@
     return analysis_successful and speech_successful
 `);
 
-  register("speak_look_happy", "播报「你看起来很开心」", "tts_lookHappy.py", "text_to_speech", String.raw`def speak_look_happy():
+    register("speak_look_happy", "播报「你看起来很开心」", "tts_lookHappy.py", "text_to_speech", String.raw`def speak_look_happy():
     import subprocess
     import rospy
     from ros_speech_node.srv import TextService
@@ -372,7 +372,7 @@
     text_to_speech("CN", "male", "你看起来很开心")
 `);
 
-  register("speak_no_apple", "播报「机器人不需要吃苹果」", "tts_notEatApple.py", "text_to_speech", String.raw`def speak_no_apple():
+    register("speak_no_apple", "播报「机器人不需要吃苹果」", "tts_notEatApple.py", "text_to_speech", String.raw`def speak_no_apple():
     import subprocess
     import rospy
     from ros_speech_node.srv import TextService
@@ -401,7 +401,7 @@
     text_to_speech("CN", "male", "机器人不需要吃苹果")
 `);
 
-  register("speak_oh_yeah", "播报「oh yeah!」", "tts_ohYeah.py", "text_to_speech", String.raw`def speak_oh_yeah():
+    register("speak_oh_yeah", "播报「oh yeah!」", "tts_ohYeah.py", "text_to_speech", String.raw`def speak_oh_yeah():
     import subprocess
     import rospy
     from ros_speech_node.srv import TextService
@@ -430,7 +430,7 @@
     text_to_speech("EN", "male", "oh yeah!")
 `);
 
-  register("announce_battery_level", "读取并播报电量", "当前电量.py", "DetectBatteryLevel", String.raw`def announce_battery_level():
+    register("announce_battery_level", "读取并播报电量", "当前电量.py", "DetectBatteryLevel", String.raw`def announce_battery_level():
     import sys
     import time
     import rospy
@@ -523,7 +523,7 @@
             detector._subscription.unregister()
 `);
 
-  register("scan_and_report_servos", "扫描舵机并播报结果", "舵机扫描.py", "ServoScan.servo_2_scan", String.raw`def scan_and_report_servos():
+    register("scan_and_report_servos", "扫描舵机并播报结果", "舵机扫描.py", "ServoScan.servo_2_scan", String.raw`def scan_and_report_servos():
     import sys
     import time
     import rospy
@@ -639,7 +639,7 @@
     ServoScan().servo_2_scan()
 `);
 
-  register("announce_network_status", "读取并播报无线网络状态", "网络状态.py", "NetworkInfo.play_network_info", String.raw`def announce_network_status():
+    register("announce_network_status", "读取并播报无线网络状态", "网络状态.py", "NetworkInfo.play_network_info", String.raw`def announce_network_status():
     import sys
     import time
     import rospy
@@ -709,15 +709,15 @@
     NetworkInfo().play_network_info()
 `);
 
-  group("ros_detect_digits", "数字识别并播报", "数字识别并播报.py", "感知与播报", "741a32fd465c822ebb9445f309bfe46b23d17475d7966d653ec6d8c8a3569bb9", [wait(2000), call("detect_and_speak_digits")]);
-  group("ros_face_speech_fragment", "人脸识别并播报（识别片段）", "人脸识别并播报.py", "感知与播报", null, [wait(2000), call("analyse_and_speak_face")]);
-  group("ros_speak_look_happy", "播报「你看起来很开心」", "tts_lookHappy.py", "感知与播报", "ca3ed173d72d16f04593138150691b2636ecda5848a5ca3d9f0d4f8976a8b9cb", [call("speak_look_happy")]);
-  group("ros_speak_no_apple", "播报「机器人不需要吃苹果」", "tts_notEatApple.py", "感知与播报", "1f1ee3e2c94630eec1fba402a2058a64a2e48ecaab443185ea03ec2eb3a50213", [call("speak_no_apple")]);
-  group("ros_speak_oh_yeah", "播报「oh yeah!」", "tts_ohYeah.py", "感知与播报", "020241b08c129b53c80a7f0f8b1eca576c47ca74f7e39c528ae0ed781960ce51", [call("speak_oh_yeah")]);
-  group("ros_battery_level", "当前电量", "当前电量.py", "状态检测", "d6bf31d9fe41bacd16b2ff95c465e2f68b1155f1d88c25beaf2f3cc567a5a7d7", [call("announce_battery_level")]);
-  group("ros_servo_scan", "舵机扫描", "舵机扫描.py", "状态检测", "78b78a85423ef38502e67c79528c6865ae8d8aaf8ffa6e9ed73300af486acb4b", [call("scan_and_report_servos")]);
-  group("ros_network_status", "网络状态", "网络状态.py", "状态检测", "c42d42cfd4c0a5102c9b80046f3484f1dfa5ffa9e7e1ffa3835ee1605deea70e", [call("announce_network_status")]);
-  group("ros_node_face_track", "人脸识别并播报（含追踪）", "人脸识别并播报.py", "独立 ROS 案例", "dcccd9dffe0470b55009574d54a6da3695d9aa0f7db8dd6534cd64c71e600192", [original("人脸识别并播报（含追踪）", "人脸识别并播报.py", "main", String.raw`#!/usr/bin/env python
+    group("ros_detect_digits", "数字识别并播报", "数字识别并播报.py", "感知与播报", "741a32fd465c822ebb9445f309bfe46b23d17475d7966d653ec6d8c8a3569bb9", [wait(2000), call("detect_and_speak_digits")]);
+    group("ros_face_speech_fragment", "人脸识别并播报（识别片段）", "人脸识别并播报.py", "感知与播报", null, [wait(2000), call("analyse_and_speak_face")]);
+    group("ros_speak_look_happy", "播报「你看起来很开心」", "tts_lookHappy.py", "感知与播报", "ca3ed173d72d16f04593138150691b2636ecda5848a5ca3d9f0d4f8976a8b9cb", [call("speak_look_happy")]);
+    group("ros_speak_no_apple", "播报「机器人不需要吃苹果」", "tts_notEatApple.py", "感知与播报", "1f1ee3e2c94630eec1fba402a2058a64a2e48ecaab443185ea03ec2eb3a50213", [call("speak_no_apple")]);
+    group("ros_speak_oh_yeah", "播报「oh yeah!」", "tts_ohYeah.py", "感知与播报", "020241b08c129b53c80a7f0f8b1eca576c47ca74f7e39c528ae0ed781960ce51", [call("speak_oh_yeah")]);
+    group("ros_battery_level", "当前电量", "当前电量.py", "状态检测", "d6bf31d9fe41bacd16b2ff95c465e2f68b1155f1d88c25beaf2f3cc567a5a7d7", [call("announce_battery_level")]);
+    group("ros_servo_scan", "舵机扫描", "舵机扫描.py", "状态检测", "78b78a85423ef38502e67c79528c6865ae8d8aaf8ffa6e9ed73300af486acb4b", [call("scan_and_report_servos")]);
+    group("ros_network_status", "网络状态", "网络状态.py", "状态检测", "c42d42cfd4c0a5102c9b80046f3484f1dfa5ffa9e7e1ffa3835ee1605deea70e", [call("announce_network_status")]);
+    group("ros_node_face_track", "人脸识别并播报（含追踪）", "人脸识别并播报.py", "独立 ROS 案例", "dcccd9dffe0470b55009574d54a6da3695d9aa0f7db8dd6534cd64c71e600192", [original("人脸识别并播报（含追踪）", "人脸识别并播报.py", "main", String.raw`#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
 from __future__ import print_function
@@ -906,7 +906,7 @@ def main():
 if __name__ == "__main__":
     main()
 `)]);
-  group("ros_node_face_tracking", "人脸追踪", "人脸追踪案例.py", "独立 ROS 案例", "a155b8122d5e4d4d4a4e7c07456051454d039f514abc07f27b8337e983c4df0d", [original("人脸追踪", "人脸追踪案例.py", "main", String.raw`#!/usr/bin/python
+    group("ros_node_face_tracking", "人脸追踪", "人脸追踪案例.py", "独立 ROS 案例", "a155b8122d5e4d4d4a4e7c07456051454d039f514abc07f27b8337e983c4df0d", [original("人脸追踪", "人脸追踪案例.py", "main", String.raw`#!/usr/bin/python
 # coding=utf-8
 import sys
 import os
@@ -1205,7 +1205,7 @@ def main():
 if __name__ == '__main__':
     main()
 `)]);
-  group("ros_node_face_conversation", "人脸追踪与语音对话", "人脸追踪+语音对话案例.py", "独立 ROS 案例", "bd0e899a761e7e2586b60bad61f6f16778d406af70c4e956cb267c6aa63831cb", [original("人脸追踪与语音对话", "人脸追踪+语音对话案例.py", "main", String.raw`#!/usr/bin/python
+    group("ros_node_face_conversation", "人脸追踪与语音对话", "人脸追踪+语音对话案例.py", "独立 ROS 案例", "bd0e899a761e7e2586b60bad61f6f16778d406af70c4e956cb267c6aa63831cb", [original("人脸追踪与语音对话", "人脸追踪+语音对话案例.py", "main", String.raw`#!/usr/bin/python
 # coding=utf-8
 import sys
 import os
@@ -1570,7 +1570,7 @@ Face = FaceConfig()
 if __name__ == '__main__':
     main()
     rospy.init_node("text_to_speak")`)]);
-  group("ros_node_disturbance", "抗扰动", "抗扰动案例.py", "独立 ROS 案例", "5183c540223fa2f2d042d4aa56dcf8153756cdd81d774cf93e3b4caa5b516958", [original("抗扰动", "抗扰动案例.py", "main", String.raw`#!/usr/bin/env python
+    group("ros_node_disturbance", "抗扰动", "抗扰动案例.py", "独立 ROS 案例", "5183c540223fa2f2d042d4aa56dcf8153756cdd81d774cf93e3b4caa5b516958", [original("抗扰动", "抗扰动案例.py", "main", String.raw`#!/usr/bin/env python
 # coding=utf-8
 import os
 import rospy
@@ -1605,7 +1605,7 @@ def main():
 if __name__ == '__main__':
     main()
 `)]);
-  group("ros_node_sound_direction", "全方位声源定位", "全方位声源定位.py", "独立 ROS 案例", "5e147c6efed96f3ca211482235c91b62e5d5b5b2c52af5f9733afeb038cb8ba0", [original("全方位声源定位", "全方位声源定位.py", "main", String.raw`#!/usr/bin/env python
+    group("ros_node_sound_direction", "全方位声源定位", "全方位声源定位.py", "独立 ROS 案例", "5e147c6efed96f3ca211482235c91b62e5d5b5b2c52af5f9733afeb038cb8ba0", [original("全方位声源定位", "全方位声源定位.py", "main", String.raw`#!/usr/bin/env python
 # coding=utf-8
 import os
 import rospy
@@ -1633,7 +1633,7 @@ def main():
 if __name__ == '__main__':
     main()
 `)]);
-  group("ros_node_self_balance", "自平衡", "自平衡案例.py", "独立 ROS 案例", "f22b7bc66a360661d3e5e0569ac18b88fbf117454bc0a05d1a8905415185712c", [original("自平衡", "自平衡案例.py", "", String.raw`#!/usr/bin/env python
+    group("ros_node_self_balance", "自平衡", "自平衡案例.py", "独立 ROS 案例", "f22b7bc66a360661d3e5e0569ac18b88fbf117454bc0a05d1a8905415185712c", [original("自平衡", "自平衡案例.py", "", String.raw`#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
 import sys
@@ -1703,7 +1703,7 @@ if __name__ == '__main__':
         time.sleep(0.01)
         pass
 `)]);
-  group("ros_node_leave_balance", "退出自平衡", "退出自平衡.py", "独立 ROS 案例", "3bb2f0a19b78c455ebf978d4d3c13b5566cab0731a0d7c8b7ead2417af6832fd", [original("退出自平衡", "退出自平衡.py", "setWalkStand", String.raw`#!/usr/bin/env python
+    group("ros_node_leave_balance", "退出自平衡", "退出自平衡.py", "独立 ROS 案例", "3bb2f0a19b78c455ebf978d4d3c13b5566cab0731a0d7c8b7ead2417af6832fd", [original("退出自平衡", "退出自平衡.py", "setWalkStand", String.raw`#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
 import sys
@@ -1763,7 +1763,7 @@ if __name__ == '__main__':
     setWalkStand()
     rospy.signal_shutdown('exit')
 `)]);
-  group("ros_node_balance_tracking", "自平衡与人脸追踪", "自平衡+人脸追踪.py", "独立 ROS 案例", "742d34d8701a28e497b8be58ab2b13575e2aa27beb39120e41b811187e43e9f6", [original("自平衡与人脸追踪", "自平衡+人脸追踪.py", "", String.raw`#!/usr/bin/env python
+    group("ros_node_balance_tracking", "自平衡与人脸追踪", "自平衡+人脸追踪.py", "独立 ROS 案例", "742d34d8701a28e497b8be58ab2b13575e2aa27beb39120e41b811187e43e9f6", [original("自平衡与人脸追踪", "自平衡+人脸追踪.py", "", String.raw`#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 import rospy,sys,os
 
@@ -1786,12 +1786,12 @@ if __name__ == "__main__":
     rospy.spin()
 
 `)]);
-  group("ros_node_march", "原地踏步", "原地踏步.py", "独立 ROS 案例", "6f5399a1a8bb77cccce5a51e729028b9463fc1a44751be177f16d5a5038ae73c", [original("原地踏步", "原地踏步.py", "", String.raw`#!/usr/bin/env python
+    group("ros_node_march", "原地踏步", "原地踏步.py", "独立 ROS 案例", "6f5399a1a8bb77cccce5a51e729028b9463fc1a44751be177f16d5a5038ae73c", [original("原地踏步", "原地踏步.py", "", String.raw`#!/usr/bin/env python
 # coding=utf-8
 import os
 
 os.system('. ~/robot_ros_application/catkin_ws/devel/setup.sh && rosrun ros_actions_node march_on_the_spot.py')`)]);
-  group("ros_node_walk_s", "S 形曲线行走", "S形曲线行走案例.py", "独立 ROS 案例", "f65f80e1823d5d0a1574f7f42f4c23399657440ba162e2b00fc8234b5d139b64", [original("S 形曲线行走", "S形曲线行走案例.py", "Walking.start", String.raw`#!/usr/bin/env python
+    group("ros_node_walk_s", "S 形曲线行走", "S形曲线行走案例.py", "独立 ROS 案例", "f65f80e1823d5d0a1574f7f42f4c23399657440ba162e2b00fc8234b5d139b64", [original("S 形曲线行走", "S形曲线行走案例.py", "Walking.start", String.raw`#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
 import sys
@@ -1871,7 +1871,7 @@ class Walking(Action):
 if __name__ == '__main__':
     Walking().start()
 `)]);
-  group("ros_node_stair_course", "上楼梯案例", "上楼梯案例.py", "独立 ROS 案例", "c3e6237aaa68b2608bbca96a542fa8ffd17701eee2c744392201231a22aa6ab6", [original("上楼梯案例", "上楼梯案例.py", "main", String.raw`#!/usr/bin/env python
+    group("ros_node_stair_course", "上楼梯案例", "上楼梯案例.py", "独立 ROS 案例", "c3e6237aaa68b2608bbca96a542fa8ffd17701eee2c744392201231a22aa6ab6", [original("上楼梯案例", "上楼梯案例.py", "main", String.raw`#!/usr/bin/env python
 # coding=utf-8
 import os
 import rospy
@@ -1899,7 +1899,7 @@ def main():
 if __name__ == '__main__':
     main()
 `)]);
-  group("ros_node_stair_approach", "定位楼梯", "climb_stairs.py", "独立 ROS 案例", "b176b2d4cb8126c2f2c4f1525d5bc4a0b48cbaa9f4c8c433cee799dba74de7be", [original("定位楼梯", "climb_stairs.py", "NearStairs.start", String.raw`#!/usr/bin/python
+    group("ros_node_stair_approach", "定位楼梯", "climb_stairs.py", "独立 ROS 案例", "b176b2d4cb8126c2f2c4f1525d5bc4a0b48cbaa9f4c8c433cee799dba74de7be", [original("定位楼梯", "climb_stairs.py", "NearStairs.start", String.raw`#!/usr/bin/python
 # -*- coding: utf-8 -*-
 import cv2
 import rospy
@@ -2107,7 +2107,7 @@ if __name__ == '__main__':
     near_stairs.start()
     rospy.spin()
 `)]);
-  group("ros_node_ik_stairs", "逆运动学上下楼梯", "ik_module_climbstairs.py", "独立 ROS 案例", "6567fda7086fe101bdbefe8c1092ee41f365a58666b8f95ebf3a587d6f55fc42", [original("逆运动学上下楼梯", "ik_module_climbstairs.py", "ClimbStairs.climb_stairs", String.raw`#!/usr/bin/env python
+    group("ros_node_ik_stairs", "逆运动学上下楼梯", "ik_module_climbstairs.py", "独立 ROS 案例", "6567fda7086fe101bdbefe8c1092ee41f365a58666b8f95ebf3a587d6f55fc42", [original("逆运动学上下楼梯", "ik_module_climbstairs.py", "ClimbStairs.climb_stairs", String.raw`#!/usr/bin/env python
 # coding=utf-8
 import time
 import math
@@ -2262,7 +2262,7 @@ if __name__ == '__main__':
     # start the simulation once
     climb_stairs.climb_stairs('up')
 `)]);
-  group("ros_node_red_ball_case", "踢红球（含追球）", "踢红球案例.py", "独立 ROS 案例", "df4598e88885e253c9b30bffbd2b03f8c2441a9128a6f1fdc13cc9139fceb979", [original("踢红球（含追球）", "踢红球案例.py", "KickBall.start", String.raw`#!/usr/bin/env python
+    group("ros_node_red_ball_case", "踢红球（含追球）", "踢红球案例.py", "独立 ROS 案例", "df4598e88885e253c9b30bffbd2b03f8c2441a9128a6f1fdc13cc9139fceb979", [original("踢红球（含追球）", "踢红球案例.py", "KickBall.start", String.raw`#!/usr/bin/env python
 # -*- coding: utf-8 -*-
 
 import sys
@@ -2428,7 +2428,7 @@ class KickBall(Action):
 if __name__ == '__main__':
     KickBall(sys.argv).start()
 `)]);
-  group("ros_node_avoid_obstacles", "避障", "避障案例.py", "独立 ROS 案例", "0bd18dc1658430f470c97e27e3330d9eff1cbbe750e3e4d8e9d714bd0a596f04", [original("避障", "避障案例.py", "", String.raw`#!/usr/bin/python
+    group("ros_node_avoid_obstacles", "避障", "避障案例.py", "独立 ROS 案例", "0bd18dc1658430f470c97e27e3330d9eff1cbbe750e3e4d8e9d714bd0a596f04", [original("避障", "避障案例.py", "", String.raw`#!/usr/bin/python
 # coding=utf-8
 import rospy
 from cv_bridge import CvBridge
@@ -2507,7 +2507,7 @@ if __name__ == "__main__":
                 callback(rospy.wait_for_message(topic, Image)))
         move(sum(means_distance) / len(means_distance))
 `)]);
-  group("ros_node_botec", "BOTEC 演示关卡", "BOTEC演示关卡案例.py", "独立 ROS 案例", "a21abaf831c01401b1c680c2162bed582ab059a3607cf2c0416f1cf0d2aa416d", [original("BOTEC 演示关卡", "BOTEC演示关卡案例.py", "main", String.raw`#!/usr/bin/env python
+    group("ros_node_botec", "BOTEC 演示关卡", "BOTEC演示关卡案例.py", "独立 ROS 案例", "a21abaf831c01401b1c680c2162bed582ab059a3607cf2c0416f1cf0d2aa416d", [original("BOTEC 演示关卡", "BOTEC演示关卡案例.py", "main", String.raw`#!/usr/bin/env python
 # coding=utf-8
 import os
 from lejulib import *
@@ -2540,7 +2540,7 @@ def main():
 if __name__ == '__main__':
     main()
 `)]);
-  group("ros_node_door", "通过门", "door.py", "独立 ROS 案例", "d3b8e643e593223f0188eb9f4569b58e41abb3fba6a7b2c2dfe0c7b41e5150f6", [original("通过门", "door.py", "", String.raw`#!/usr/bin/python
+    group("ros_node_door", "通过门", "door.py", "独立 ROS 案例", "d3b8e643e593223f0188eb9f4569b58e41abb3fba6a7b2c2dfe0c7b41e5150f6", [original("通过门", "door.py", "", String.raw`#!/usr/bin/python
 # coding=utf-8
 
 import rospy
@@ -2712,7 +2712,7 @@ if __name__ == "__main__":
     Door(get_chin_image, get_eye_image, get_eye_depth_image)
     rospy.spin()
     `)]);
-  group("ros_node_hurdle", "跨越障碍", "hurdle.py", "独立 ROS 案例", "22d6bc0c98ede16c19dee2fcf5b365faa203036e604fc7054bc2111952e02afb", [original("跨越障碍", "hurdle.py", "Hurdle.main", String.raw`#!/usr/bin/env python
+    group("ros_node_hurdle", "跨越障碍", "hurdle.py", "独立 ROS 案例", "22d6bc0c98ede16c19dee2fcf5b365faa203036e604fc7054bc2111952e02afb", [original("跨越障碍", "hurdle.py", "Hurdle.main", String.raw`#!/usr/bin/env python
 # coding=utf-8
 import time
 import math
@@ -2800,7 +2800,7 @@ if __name__ == '__main__':
 
     hurdle.main()
 `)]);
-  group("ros_node_narrow_bridge", "通过窄桥", "walk_narrow_bridge.py", "独立 ROS 案例", "2788f982e39eac844dd01ef65ab88220b7920c030681510991d924ff529c2972", [original("通过窄桥", "walk_narrow_bridge.py", "WalkNarrowBridge.start", String.raw`#!/usr/bin/python
+    group("ros_node_narrow_bridge", "通过窄桥", "walk_narrow_bridge.py", "独立 ROS 案例", "2788f982e39eac844dd01ef65ab88220b7920c030681510991d924ff529c2972", [original("通过窄桥", "walk_narrow_bridge.py", "WalkNarrowBridge.start", String.raw`#!/usr/bin/python
 # -*- coding: utf-8 -*-
 import rospy
 import math
@@ -2896,7 +2896,7 @@ if __name__ == '__main__':
     cross_bridge.start()
 
 `)]);
-  group("ros_node_integrated", "综合应用", "integrated_apply.py", "独立 ROS 案例", "64429579ea1e3d55b5a7fb31a1e7d6b63fcf4fa4bdc6d612eaab808b9faadc70", [original("综合应用", "integrated_apply.py", "main", String.raw`#!/usr/bin/python
+    group("ros_node_integrated", "综合应用", "integrated_apply.py", "独立 ROS 案例", "64429579ea1e3d55b5a7fb31a1e7d6b63fcf4fa4bdc6d612eaab808b9faadc70", [original("综合应用", "integrated_apply.py", "main", String.raw`#!/usr/bin/python
 # coding=utf-8
 import os
 import json
@@ -3080,9 +3080,9 @@ def main():
 if __name__ == '__main__':
     main()`)]);
 
-  window.RobanSources = Object.freeze({
-    entries: Object.freeze(entries), groups: Object.freeze(groups),
-    get: id => functions.get(id),
-    fromDigest: digest => byDigest.get(digest)
-  });
+    window.RobanSources = Object.freeze({
+        entries: Object.freeze(entries), groups: Object.freeze(groups),
+        get: id => functions.get(id),
+        fromDigest: digest => byDigest.get(digest)
+    });
 })();

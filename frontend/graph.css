@@ -1,43 +1,42 @@
 .rg-viewport {
-  position: relative;
-  display: block;
-  width: 100%;
-  height: 100%;
-  min-height: 100%;
-  overflow: hidden;
-  outline: none;
-  touch-action: none;
-  user-select: none;
-  cursor: grab;
-  color: var(--ink);
-  background-color: var(--canvas);
-  background-image: radial-gradient(circle, var(--grid-dot) 0.85px, transparent 1.15px);
-  background-size: 20px 20px;
-  font-family: var(--font);
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    overflow: hidden;
+    outline: none;
+    user-select: none;
+    cursor: grab;
+    color: var(--ink);
+    background-color: var(--canvas);
+    background-image: radial-gradient(circle, var(--grid-dot) 0.85px, transparent 1.05px);
+    background-size: 20px 20px;
+    font-family: var(--font);
 }
 .rg-viewport.rg-panning, .rg-panning * { cursor: grabbing; }
 .rg-viewport.rg-connecting { cursor: crosshair; }
 .rg-world {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 0;
-  height: 0;
-  transform-origin: 0 0;
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    transform-origin: 0 0;
 }
 .rg-lines, .rg-cards {
-  position: absolute;
-  display: block;
-  top: 0;
-  left: 0;
-  overflow: visible;
+    position: absolute;
+    display: block;
+    top: 0;
+    left: 0;
+    overflow: visible;
 }
 .rg-cards { width: 0; height: 0; }
 .rg-lines { pointer-events: none; }
 .rg-wire, .rg-draft, .rg-wire-hit {
-  fill: none;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
 }
 .rg-wire { stroke: var(--wire); stroke-width: 2px; pointer-events: none; }
 .rg-wire-hit { stroke: transparent; stroke-width: 15px; pointer-events: stroke; cursor: pointer; outline: none; }
@@ -49,138 +48,142 @@
 .rg-cut path { fill: none; stroke: var(--accent); stroke-linecap: round; stroke-width: 1.7px; }
 .rg-draft { stroke: var(--accent); stroke-width: 2px; stroke-dasharray: 5 4; pointer-events: none; }
 .rg-card {
-  --rg-color: var(--type-move);
-  --rg-tint: var(--tint-move);
-  box-sizing: border-box;
-  position: absolute;
-  width: 154px;
-  height: 82px;
-  border-radius: 12px;
-  background: var(--panel);
-  border: 1px solid color-mix(in srgb,var(--rg-color) 44%,var(--line));
-  box-shadow: 0 3px 8px #17294012, 0 1px 2px #1729400c;
-  color: var(--ink);
+    --rg-color: var(--type-move);
+    --rg-tint: var(--tint-move);
+    box-sizing: border-box;
+    position: absolute;
+    width: 154px;
+    height: 82px;
+    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    box-shadow: 0 2px 5px #19244b0b, 0 1px 2px #19244b08;
+    color: var(--ink);
 }
 .rg-card.rg-start { --rg-color: var(--type-start); --rg-tint: var(--tint-start); }
 .rg-card.rg-call_action { --rg-color: var(--type-action); --rg-tint: var(--tint-action); }
-.rg-card.rg-wait,.rg-card.rg-repeat { --rg-color: var(--type-wait); --rg-tint: var(--tint-wait); }
-.rg-card.rg-pose,.rg-card.rg-if_bool { --rg-color: var(--type-pose); --rg-tint: var(--tint-pose); }
+.rg-card.rg-wait, .rg-card.rg-repeat { --rg-color: var(--type-wait); --rg-tint: var(--tint-wait); }
+.rg-card.rg-pose, .rg-card.rg-if_bool { --rg-color: var(--type-pose); --rg-tint: var(--tint-pose); }
 .rg-viewport .rg-card.rg-call_module { --rg-color: var(--type-module); --rg-tint: var(--tint-module); }
-.rg-card.rg-selected { z-index: 2; }
-.rg-card.rg-selected .rg-card-head { background: var(--rg-color); color: var(--panel); }
+.rg-card.rg-selected { z-index: 2; border-color: var(--rg-color); box-shadow: 0 0 0 1px var(--rg-color), 0 0 0 5px var(--rg-tint), 0 4px 10px #1e2d4e0e; }
+.rg-card:not(.rg-selected):hover { border-color: var(--rg-color); }
 .rg-card.rg-moving { z-index: 4; box-shadow: var(--shadow); }
 .rg-card-body {
-  box-sizing: border-box;
-  appearance: none;
-  border: 0;
-  border-radius: 10px;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  /* The header boundary meets the side ports at y=43, including the card border. */
-  grid-template-rows: 42px minmax(0, 1fr);
-  gap: 0;
-  align-items: stretch;
-  width: 100%;
-  height: 100%;
-  background: transparent;
-  color: inherit;
-  overflow: hidden;
-  font: inherit;
-  text-align: start;
-  cursor: grab;
+    box-sizing: border-box;
+    appearance: none;
+    border: 0;
+    border-radius: 9px;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    /* The header boundary meets the side ports at y=43, including the card border. */
+    grid-template-rows: 42px minmax(0, 1fr);
+    gap: 0;
+    align-items: stretch;
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    color: inherit;
+    overflow: hidden;
+    font: inherit;
+    text-align: start;
+    cursor: grab;
 }
 .rg-card-body:active, .rg-moving .rg-card-body { cursor: grabbing; }
 .rg-card-head {
-  box-sizing: border-box;
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-2, 8px);
-  padding-inline: var(--space-3, 12px);
-  background: var(--rg-tint);
-  color: var(--rg-color);
-  border-bottom: 1px solid color-mix(in srgb,var(--rg-color) 18%,transparent);
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: 25px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-2, 8px);
+    padding-inline: var(--space-3, 12px);
+    background: var(--panel);
+    color: var(--ink);
+    border-bottom: 1px solid var(--line);
 }
 .rg-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: .875rem;
-  line-height: 20px;
-  font-weight: 650;
-  letter-spacing: .01em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: .875rem;
+    line-height: 20px;
+    font-weight: 650;
+    letter-spacing: .01em;
 }
 .rg-icon { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5px; stroke-linecap: round; stroke-linejoin: round; }
+.rg-card-head .rg-icon {
+    width: 25px; height: 25px; padding: 4px; border-radius: 6px;
+    color: var(--rg-color); background: var(--rg-tint);
+}
+.rg-selected .rg-card-head .rg-icon { color: var(--panel); background: var(--rg-color); }
 .rg-start .rg-icon { fill: currentColor; stroke-width: 1.2px; }
 .rg-meta {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: center;
-  gap: var(--space-2, 8px);
-  padding-inline: var(--space-3, 12px);
-  min-width: 0;
-  white-space: nowrap;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-2, 8px);
+    padding-inline: var(--space-3, 12px);
+    min-width: 0;
+    white-space: nowrap;
 }
 .rg-meta:has(.rg-param + .rg-param) { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
 .rg-param {
-  display: block;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--sub);
-  font-size: .75rem;
-  font-weight: 500;
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
+    display: block;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--sub);
+    font-size: .75rem;
+    font-weight: 500;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
 }
 .rg-param + .rg-param { border-inline-start: 1px solid var(--line); padding-inline-start: var(--space-2, 8px); }
 .rg-port {
-  appearance: none;
-  box-sizing: border-box;
-  position: absolute;
-  z-index: 3;
-  top: 42px;
-  width: 28px;
-  height: 28px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--rg-color);
-  transform: translate(-50%, -50%);
-  cursor: crosshair;
+    appearance: none;
+    box-sizing: border-box;
+    position: absolute;
+    z-index: 3;
+    top: 42px;
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--rg-color);
+    transform: translate(-50%, -50%);
+    cursor: crosshair;
 }
 .rg-in { left: -1px; }
 .rg-out { left: calc(100% + 1px); }
 .rg-port::after {
-  content: "";
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 9px;
-  height: 9px;
-  box-sizing: border-box;
-  border-radius: 50%;
-  border: 2px solid var(--rg-color);
-  background: var(--panel);
-  transform: translate(-50%, -50%);
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 10px;
+    height: 10px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    border: 2px solid var(--rg-color);
+    background: var(--panel);
+    transform: translate(-50%, -50%);
 }
 .rg-port:hover::after { background: var(--rg-color); }
 .rg-port-armed::after {
-  width: 12px; height: 12px; border-radius: 2px;
-  transform: translate(-50%, -50%) rotate(45deg);
-  background: var(--rg-color);
+    width: 12px; height: 12px; border-radius: 2px;
+    transform: translate(-50%, -50%) rotate(45deg);
+    background: var(--rg-color);
 }
-@media (pointer: coarse) { .rg-port { width: 44px; height: 44px; } }
 @media (forced-colors: active) {
-  .rg-viewport { --wire: CanvasText; --accent: Highlight; --on-accent: HighlightText; }
-  .rg-lines,.rg-port::after,.rg-card-head { forced-color-adjust: none; }
-  .rg-card-head { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
-  .rg-card.rg-selected .rg-card-head { background: Highlight; color: HighlightText; }
-  .rg-port::after { border-color: ButtonText; background: Canvas; }
-  .rg-port:hover::after,.rg-port-armed::after { border-color: Highlight; background: Highlight; }
-  .rg-cut circle { fill: Canvas; stroke: Highlight; }
-  .rg-cut path { stroke: Highlight; }
+    .rg-viewport { --wire: CanvasText; --accent: Highlight; --on-accent: HighlightText; }
+    .rg-lines, .rg-port::after, .rg-card-head { forced-color-adjust: none; }
+    .rg-card-head { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
+    .rg-card.rg-selected .rg-card-head { background: Highlight; color: HighlightText; }
+    .rg-port::after { border-color: ButtonText; background: Canvas; }
+    .rg-port:hover::after, .rg-port-armed::after { border-color: Highlight; background: Highlight; }
+    .rg-cut circle { fill: Canvas; stroke: Highlight; }
+    .rg-cut path { stroke: Highlight; }
 }

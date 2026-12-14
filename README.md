@@ -7,7 +7,7 @@
 ## 打开和使用
 
 1. 在 Edge 或 Chrome 中打开 [frontend/index.html](frontend/index.html)。网页使用同目录的本地资源，可离线运行，无需安装前端依赖。
-2. 首次打开时，示例画布上的“摇头”来自课程原脚本。双击它可查看和修改 5 个全身姿态。在资源库里点击积木会插入选中块之后。小屏可在「资源库」「画布」「属性」之间切换。直接拖到画布可放置草稿，再用两个端口连接。
+2. 首次打开时，示例画布上的“摇头”来自课程原脚本。双击它可查看和修改 5 个全身姿态。在资源库里点击积木会插入选中块之后。直接拖到画布可放置草稿，再用两个端口连接。
 3. 在“轨迹”中新建动作，为各关节设置关键帧。点击已保存的动作可以插入调用，双击画布上的调用块可修改原动作。多处调用共享一份定义。
 4. 展开工程名称旁的菜单，选择「下载工程文件」可导出含积木、连线、坐标和动作库的 `.roban.json`。「打开工程文件」可恢复工程。浏览器也会保留最近编辑的工程。撤销与重做支持 Ctrl+Z 和 Ctrl+Shift+Z。
 5. 底部可以切换 Python 预览和执行顺序。页面右上角的「导出 Python」可以下载当前工程的 UTF-8 编码脚本，默认从开始块沿连接执行。若存在断开的积木，会提示选择是否仅导出已连接部分。
@@ -27,40 +27,40 @@
 | 举手 | 22 轴，6900 ms | `src/ros_actions_node/scripts/举手.py` |
 | 伸展手臂 | 22 轴，3000 ms | `src/ros_actions_node/scripts/伸展手臂.py` |
 
-**启动本机工作台。** 在 Mac 或 Linux 电脑上准备 Python 3.8+、Node.js 18+ 和系统 OpenSSH，在 RobanStudio 目录运行：
+**启动本机工作台。** 在 Windows 电脑上准备 Python 3.8+ 和 Node.js 18+，在 RobanStudio 根目录运行以下命令。如果需要连接机器人，先用同一个 Python 安装 Paramiko。
 
-```sh
-python3 backend/server.py
+```powershell
+python -m pip install paramiko
+python backend/server.py
 ```
 
-打开 [本机工作台](http://127.0.0.1:8765/)。页面和 Python 服务使用同一地址，服务只监听本机。若该端口已被录制器等程序占用，可用 `python3 backend/server.py --port 8766` 换端口。双击 `frontend/index.html` 仍可离线编程。通过工程菜单中的「下载工程文件」和「打开工程文件」可在两种打开方式之间转移工程。
+打开 [本机工作台](http://127.0.0.1:8765/)。端口被占用时可用 `python backend/server.py --port 8766`。macOS 使用同一个入口，若 Python 3 的命令为 `python3`，将上述两条命令中的 `python` 换成 `python3`。只做离线编程也可直接打开 `frontend/index.html`，通过工程菜单导入和导出工程文件。
 
-**Windows 后端。** 上面的 `server.py` 依赖系统 OpenSSH、Unix 域套接字（`ControlMaster -S`）和 `/tmp`，无法在 Windows 原生运行。Windows 请改用 paramiko 版后端 `backend/server_win.py`：
-
-```sh
-pip install paramiko
-python backend/server_win.py
-```
-
-它与 `server.py` 共用同一套 HTTP 服务、编译、动作导入与 AI 逻辑，只是把 SSH 传输换成纯 Python 的 paramiko（不依赖系统 `ssh`、无需密钥，跨平台），因此既能在 Windows 上原生运行，也能用密码登录。打开 [http://127.0.0.1:8765/](http://127.0.0.1:8765/)，在画布上方的「经典 Roban」连接设置里填写地址、用户名、端口和密码即可连接。
-
-两套后端的区别：`server.py`（Linux/macOS）用系统 OpenSSH，密钥/agent 免密登录，走 ControlMaster 长连接；`server_win.py`（Windows，也可在 Linux/macOS 使用）用 paramiko，支持密码与密钥登录，连接复用 paramiko 通道。其余功能与页面完全相同。
-
-**连接和运行。** 保持机器人端的 ROS master 和 BodyHub 运行。在画布上方的「经典 Roban」连接设置里填写实际地址、用户名、SSH 端口和密码并连接。密码留空时，Linux/macOS 后端用默认密钥或 SSH agent 免密登录（先用系统 SSH 核对主机指纹，并确保该用户名可非交互登录）；填写密码时，Windows 后端用 paramiko、Linux/macOS 后端用 sshpass 直接密码登录。本机服务读取已知主机记录。自定义私钥可先加入 SSH agent。需要固定本次操作目标时可用 `python3 backend/server.py --robot 主机名 --user 用户名` 启动（Windows 为 `python backend/server_win.py --robot 主机名 --user 用户名`）。
+**连接和运行。** 先确认机器人上的 ROS master 和 BodyHub 已启动。在终端使用 `ssh -p 端口 用户名@机器人地址` 核对并保存主机指纹，再在「经典 Roban」连接设置里填写同一地址、用户名和端口。可以输入密码，也可以留空使用本机 SSH 密钥或 SSH agent。要固定本次服务的目标，可用 `python backend/server.py --robot 主机名 --user 用户名` 启动。
 
 新建工程，依次插入「低头」「等待 500 ms」「头部回正」。点击「运行」后，本机用共享编译器重新校验工程，再通过同一 SSH 通道把当前主链的脚本上传到机器人账户下的 `~/.local/share/robanstudio/`。机器人端加载 `/opt/ros/kinetic/setup.bash` 和 `~/robot_ros_application/catkin_ws/devel/setup.bash`，使用 `/usr/bin/python` 执行。页面显示机器人最近上报的积木，连接窗口中可展开「机器人输出」。短于状态轮询间隔的积木可能一闪而过或未显示高亮。
 
 **停止与重连。** 「停止」请求中断本次任务；运动程序完成 BodyHub 复位后才确认已停止，复位失败会报告错误。关闭网页或本机服务后机器人任务仍可继续。断线后用相同机器人账户重新连接可以查看原任务并请求停止。软件停止需要 SSH 通信和机器人端响应。
 
-## 用 AI 编写 MyBlock
+## AI 构建器
 
-点击顶部的 **模型设置**，直接在右侧面板填写兼容 Chat Completions 的 API 基址、模型 ID 和 API Key，点击「保存设置」。从本机服务打开时，配置在当前服务进程中生效，也可以通过 `ROBAN_LLM_BASE_URL`、`ROBAN_LLM_MODEL` 和 `ROBAN_LLM_API_KEY` 配置服务。
+无需密钥也可以打开「AI 构建器 → 预览内置流程 · 红球互动」，展开判断函数和组合步骤，试用插入与撤销。界面会明确标注内置示例。
 
-直接打开 `frontend/index.html` 或使用静态网页时，同一面板也能配置模型。浏览器会连接允许跨域请求的供应商，密钥在刷新或关闭页面后清除。生成的草稿可以对照、继续修改和复制；要校验并插入画布，请在本机服务工作台打开「模块源码」并粘贴草稿。两种模式的工程下载均只包含工程数据。
+点击「模型设置」，填写兼容 Chat Completions 的 API 基址、模型 ID 和 API Key。使用本机服务时，页面设置只在该服务进程内生效，也可以用 `ROBAN_LLM_BASE_URL`、`ROBAN_LLM_MODEL` 和 `ROBAN_LLM_API_KEY` 配置启动环境。应用会在基址后添加 `/chat/completions`。
 
-打开顶部的 **MyBlock 构建器**，在「Agent 对话」里描述输入、判断条件和动作。例如“从下巴相机取图，检测圆形红球，连续两帧确认后举手一次，忽略方形红色物体”。构建记录显示读取上下文、生成源码及静态校验的进度。校验失败时，模型最多修订一次。可展开草稿查看源码，编辑已有实现时还能对照修改前后的版本。
+「Agent 对话」中可以自由输入任务，底部下拉框选择工作方式。
 
-点「采用草稿」后可以编辑和校验源码，再点「保存并插入画布」。也可以基于上一版草稿或当前模块源码继续提出修改要求。双击已保存的 MyBlock 可重新编辑，多处调用共享同一个函数。在同一浏览器标签页切到「Agent 对话」，还可以回看最近保存的构建记录。收起构建器后，再次打开可接着编辑。标题栏里的「新建」可开始另一个模块。机器人运动由「运行」或执行导出的 Python 程序触发。
+| 方式 | 可以这样提要求 | 采用时的变化 |
+| --- | --- | --- |
+| 插入新流程 | “从 /chin_camera/image 检测蓝色圆形，连续两次出现就举手，最多检查 6 帧。未检测到就点头。” | 在选中块之后插入积木和依赖，可一次撤销 |
+| 修改主程序 | “把连续确认改成 3 次，最多 7 次。保留原有分支动作。” | 对照步骤差异后替换已连接的主程序，保留独立积木与模块库。适用于有 1 至 64 个执行步骤的主程序 |
+| Python 模块 | “写一个判断函数，检测偏差的绝对值是否小于阈值。把阈值和话题作为参数。” | 采用到源码编辑器，核对后保存。可用的判断函数会自动插入条件积木 |
+
+模型可以复用目录中的模块和动作，也能写新的积木组合及受限 Python 算法。一次流程草稿最多新增 16 个模块，每段最多 64 步。本机服务检查流程、引用和 Python 语法树，校验失败时最多请求模型修订一次。可以继续提出修改要求，或放弃草稿。**生成和采用都不会自动运行机器人。** 静态校验不能证明识别精度、环境兼容性或动作效果。
+
+发送任务时，模型会收到描述、可用动作 ID 和名称、接口说明及相关对话上下文。编排流程还会发送模块名称、ID、输入默认值和接口信息。修改主程序会附带已连接步骤及参数，修改源码或继续修订草稿会附带相应内容。工作台不会自动上传其他模块的实现或关节轨迹文件。最近保存的模块对话保留在当前标签页的会话存储中，工程文件不包含模型配置或对话记录。
+
+直接打开静态页面时，浏览器只能访问允许跨域请求的模型服务，密钥在刷新或关闭页面后清除。静态页面能组合已有模块，能查看和复制新 Python 草稿。新 Python 实现需要通过本机服务校验后才能保存到工程。
 
 ### 摄像头、计算与动作
 
@@ -70,11 +70,19 @@ python backend/server_win.py
 
 ### 直接写代码
 
-打开 **MyBlock 构建器 → 模块源码** 编辑 Python，例如定义 `def wave_hand(robot):`。模块名自动取自入口函数，保存后画布和「资源库 → 模块」会显示 `wave_hand`。如果辅助函数也只接收一个 `robot` 参数，可以用下划线开头的名称，例如 `_raise_arm`。已有源码包含 `def run(robot):` 时，工作台优先用 `run` 作为入口。可随时点「校验源码」查看报错位置。本机服务提供完整校验和保存。离线时可以查看、手动编辑和复制源码。已保存的定义及其动作引用会随工程导出。
+打开「AI 构建器 → 模块源码」手写函数。首个参数为 `robot`，其余参数必须提供数字、布尔或文本默认值，保存后会显示在积木属性里。下面的函数可以用于判断有符号误差是否足够小。
 
-### 用已有积木封装步骤模块
+```python
+import rospy
+from std_msgs.msg import Float32
 
-在「资源库 → 模块」选择「封装画布片段」，指定起止积木，核对步骤后点“封装并替换片段”。也可以选择「新建积木组合」，从空白步骤表开始。双击调用块可查看和修改步骤。步骤模块可使用关节运动、同步姿态、等待、轨迹调用、全身姿态帧、轨迹关键帧与同步配乐。
+
+def centered(robot, tolerance=0.15, topic='/lab/offset'):
+    msg = rospy.wait_for_message(topic, Float32, timeout=2)
+    return abs(msg.data) < tolerance
+```
+
+可在允许的 Python 子集内写辅助函数、条件、循环和数值计算。判断函数一次只处理一个样本，不调用 `robot` 的运动或等待方法。辅助函数可以用下划线开头，以区分公开入口。旧模块的 `def run(robot):` 仍优先作为入口。多处调用共用同一份源码，修改函数签名时要兼顾已有调用参数。
 
 ### 导入已有录制动作
 
@@ -97,12 +105,16 @@ python backend/server_win.py
 
 手臂 13–18 号的左右侧在本地录制器 `recorder_core.py` 与行走控制器 `BodyHubNode.cpp` 中标注相反，界面以肩肘部位和舵机 ID 标识。工程文件和控制命令均使用原始 ID。
 
-导出回归测试在开发机上通过 Node.js 调用网页编译器，通过 Python 3 加载本地 SDK 的规划算法，并记录模拟的 BodyHub 命令。可在 RobanStudio 目录运行：
+## 开发与测试
 
-```sh
-ROBAN_SDK_SRC="$HOME/Desktop/src/leju_lib_pkg/src" python3 -m unittest discover -s tests -v
-node --test tests/*.cjs
+`frontend/core.js` 负责图校验、依赖和 Python 编译。`program.js` 处理 AI 草稿、模块引用和画布片段替换。`agent.js` 负责对话与审阅，`model.js` 负责模型设置和请求，`modules.js` 负责组合编辑。属性栏和组合编辑器共用 `controls.js`。后端通过 Node.js 复用前端编译器和 Python 检查逻辑。
+
+```powershell
+node --test tests/test_program.cjs
+python -m unittest discover -s tests -v
 ```
+
+测试使用模拟模型和 ROS 消息，不需要 API 密钥和机器人。合成图像用例需要 OpenCV 和 NumPy，缺少依赖时会跳过。
 
 ## 原桌面软件怎样表达动作
 

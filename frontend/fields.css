@@ -1,28 +1,22 @@
 /* Size short values to their contents while keeping long text inside its pane. */
-#project-name {
-  inline-size: 13em; max-inline-size: min(100%,24rem); border: 1px solid var(--border);
-  border-radius: 7px; background-color: var(--surface);
+.module-field, .myblock-source-field { min-width: 0; max-width: 100%; }
+textarea { resize: none; }
+:is(.module-dialog, .myblock-form) textarea {
+    display: block; inline-size: 100%; min-inline-size: 0; max-inline-size: 100%;
+    min-block-size: 2.5rem; max-block-size: clamp(5rem, 24vh, 13rem);
+    overflow: auto; line-height: 1.5; field-sizing: content;
 }
-#project-name::placeholder { color: var(--sub); }
-.module-field,.myblock-source-field { min-width: 0; max-width: 100%; }
-textarea { resize:none; }
-:is(.module-dialog,.myblock-form) textarea {
-  display:block; inline-size:100%; min-inline-size:0; max-inline-size:100%;
-  min-block-size:2.5rem; max-block-size:clamp(5rem,24dvh,13rem);
-  overflow:auto; line-height:1.5; field-sizing:content;
+.myblock-form textarea.agent-intent { min-block-size: 2.35rem; max-block-size: clamp(4rem, 20vh, 10rem); }
+.myblock-form .myblock-source, .module-dialog .module-step-source {
+    min-block-size: 4.75rem; max-block-size: clamp(7rem, 44vh, 27rem);
 }
-.myblock-form textarea.agent-intent { min-block-size:2.35rem; max-block-size:clamp(4rem,20dvh,10rem); }
-.myblock-form .myblock-source,.module-dialog .module-step-source {
-  min-block-size:4.75rem; max-block-size:clamp(7rem,44dvh,27rem);
-}
-.module-dialog .module-name { width:100%; }
+.module-dialog .module-name { width: 100%; }
 .field .unit-input { justify-self: start; max-inline-size: 100%; }
-.field .unit-input input { min-inline-size: min(8ch,100%); }
+.field .unit-input input { min-inline-size: min(8ch, 100%); }
 @supports (field-sizing: content) {
-  #project-name,.field .unit-input input,
-  .ra-dialog .ra-field input,:where(.module-dialog) .module-field input:not(.module-name) {
-    field-sizing: content; inline-size: auto; min-inline-size: min(7ch,100%); max-inline-size: 100%; justify-self: start;
-  }
-  #project-name { min-inline-size: min(5ch,100%); max-inline-size: min(100%,24rem); }
-  .ra-dialog .ra-name,.module-dialog .module-target .module-field input,.module-dialog .module-source-meta .module-field input { inline-size: 100%; }
+    .field .unit-input input,
+    .ra-dialog .ra-field input, :where(.module-dialog) .module-field input:not(.module-name) {
+        field-sizing: content; inline-size: auto; min-inline-size: min(7ch, 100%); max-inline-size: 100%; justify-self: start;
+    }
+    .ra-dialog .ra-name, .module-dialog .module-target .module-field input, .module-dialog .module-source-meta .module-field input { inline-size: 100%; }
 }

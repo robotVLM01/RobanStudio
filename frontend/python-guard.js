@@ -1,8 +1,8 @@
 // The local checker and exported ROS program use the same Python grammar and robot API.
 (() => {
-  // Give the browser author the exact API declarations embedded in exported programs.
-  const apiDeclaration = String.raw`_ROBOT_ARITY = {'wait_ms': 1, 'move_joint': 3, 'pose': 2, 'play_action': 1,
-                'wait_for_ball': 1, 'ball_visible': 1}
+    // Give the browser author the exact API declarations embedded in exported programs.
+    const apiDeclaration = String.raw`_ROBOT_ARITY = {'wait_ms': 1 , 'move_joint': 3 , 'pose': 2 , 'play_action': 1 ,
+                'wait_for_ball': 1 , 'ball_visible': 1}
 
 # Public numerical/vision operations; loaded only on the robot when a module uses them.
 _ROBOT_LIBRARIES = {
@@ -17,29 +17,29 @@ _ROBOT_LIBRARIES = {
         'CHAIN_APPROX_SIMPLE CHAIN_APPROX_NONE MORPH_OPEN MORPH_CLOSE MORPH_ELLIPSE MORPH_RECT '
         'MORPH_CROSS THRESH_BINARY THRESH_BINARY_INV THRESH_OTSU ADAPTIVE_THRESH_GAUSSIAN_C '
         'ADAPTIVE_THRESH_MEAN_C HOUGH_GRADIENT TM_CCOEFF_NORMED INTER_AREA INTER_LINEAR'
-    ).split()),
+    ).split()) ,
     'numpy': frozenset((
         'array asarray zeros ones full zeros_like ones_like clip mean median sum min max std '
         'argmax argmin count_nonzero where nonzero any all abs sqrt hypot sin cos arctan2 '
         'logical_and logical_or logical_not bitwise_or bitwise_and concatenate stack '
         'uint8 uint16 int16 int32 int64 float32 float64 pi'
-    ).split()),
-    'math': frozenset('pi e sqrt hypot sin cos tan asin acos atan atan2 radians degrees floor ceil fabs log exp'.split()),
-    'rospy': frozenset(('wait_for_message', 'is_shutdown', 'get_param', 'sleep', 'ROSException')),
-    'cv_bridge': frozenset(('CvBridge', 'CvBridgeError')),
-    'sensor_msgs.msg': frozenset(('Image', 'Range')),
-    'std_msgs.msg': frozenset(('Bool', 'Int32', 'Float32', 'Float64'))
+    ).split()) ,
+    'math': frozenset('pi e sqrt hypot sin cos tan asin acos atan atan2 radians degrees floor ceil fabs log exp'.split()) ,
+    'rospy': frozenset(('wait_for_message' , 'is_shutdown' , 'get_param' , 'sleep' , 'ROSException')) ,
+    'cv_bridge': frozenset(('CvBridge' , 'CvBridgeError')) ,
+    'sensor_msgs.msg': frozenset(('Image' , 'Range')) ,
+    'std_msgs.msg': frozenset(('Bool' , 'Int32' , 'Float32' , 'Float64'))
 }
 _ROBOT_DATA_ATTRS = frozenset('shape size ndim dtype width height encoding data range min_range max_range'.split())
 _ROBOT_DATA_METHODS = frozenset((
     'imgmsg_to_cv2 reshape astype copy flatten ravel sum mean min max any all '
     'argmin argmax append extend get items keys values'
 ).split())
-_ROBOT_FUNCTIONS = {'abs': abs, 'min': min, 'max': max, 'round': round, 'sum': sum, 'any': any,
-                    'all': all, 'sorted': sorted, 'int': int, 'float': float, 'len': len, 'bool': bool,
-                    'enumerate': enumerate, 'zip': zip, 'list': list, 'tuple': tuple, 'dict': dict}`;
+_ROBOT_FUNCTIONS = {'abs': abs , 'min': min , 'max': max , 'round': round , 'sum': sum , 'any': any ,
+                    'all': all , 'sorted': sorted , 'int': int , 'float': float , 'len': len , 'bool': bool ,
+                    'enumerate': enumerate , 'zip': zip , 'list': list , 'tuple': tuple , 'dict': dict}`;
 
-  const guard = String.raw`import ast
+    const guard = String.raw`import ast
 import __future__
 
 _ROBOT_FLAGS = __future__.division.compiler_flag | __future__.unicode_literals.compiler_flag
@@ -53,11 +53,11 @@ _ROBOT_SYNTAX = frozenset((
 ).split())
 
 try:
-    _robot_text = (basestring,)
-    _robot_integer = (int, long)
+    _robot_text = (basestring ,)
+    _robot_integer = (int , long)
 except NameError:
-    _robot_text = (str,)
-    _robot_integer = (int,)
+    _robot_text = (str ,)
+    _robot_integer = (int ,)
 
 
 def _robot_range(*values):
@@ -66,30 +66,36 @@ def _robot_range(*values):
     return range(*values)
 
 
-def _robot_error(node, message):
-    raise ValueError(u'第 %s 行：%s' % (getattr(node, 'lineno', 1), message))
+def _robot_error(node , message):
+    raise ValueError(u'第 %s 行：%s' % (getattr(node , 'lineno' , 1) , message))
 
 
 def _robot_literal(node):
     try:
         return ast.literal_eval(node)
-    except (ValueError, TypeError, SyntaxError):
-        _robot_error(node, u'模块常量和参数默认值须为字面值；计算请写入函数')
+    except (ValueError , TypeError , SyntaxError):
+        _robot_error(node , u'模块常量和参数默认值须为字面值；计算请写入函数')
 
 
-def _robot_signature(fn, reserved):
+def _robot_constant(node):
+    if hasattr(node , 'value'):
+        return node.value
+    return getattr(node , 's' , getattr(node , 'n' , None))
+
+
+def _robot_signature(fn , reserved):
     args = fn.args
-    names = [getattr(a, 'arg', getattr(a, 'id', None)) for a in args.args]
-    if (fn.decorator_list or args.vararg or args.kwarg or getattr(args, 'kwonlyargs', [])
-            or getattr(args, 'posonlyargs', []) or getattr(fn, 'returns', None)
-            or getattr(fn, 'type_params', []) or any(getattr(a, 'annotation', None) for a in args.args)
+    names = [getattr(a , 'arg' , getattr(a , 'id' , None)) for a in args.args]
+    if (fn.decorator_list or args.vararg or args.kwarg or getattr(args , 'kwonlyargs' , [])
+            or getattr(args , 'posonlyargs' , []) or getattr(fn , 'returns' , None)
+            or getattr(fn , 'type_params' , []) or any(getattr(a , 'annotation' , None) for a in args.args)
             or any(not name for name in names)):
-        _robot_error(fn, u'请使用兼容 ROS Python 2.7 的普通函数定义')
-    if fn.name == 'run' and (names != ['robot'] or args.defaults):
-        _robot_error(fn, u'入口须为 def run(robot)')
+        _robot_error(fn , u'请使用兼容 ROS Python 2.7 的普通函数定义')
+    if fn.name == 'run' and (names[:1] != ['robot'] or len(args.defaults) != len(names) - 1):
+        _robot_error(fn , u'入口须为 def run(robot)，其余输入须有默认值')
     for name in names:
         if name.startswith('__') or name in reserved and name != 'robot':
-            _robot_error(fn, u'函数参数与接口或函数名冲突')
+            _robot_error(fn , u'函数参数与接口或函数名冲突')
     for value in args.defaults:
         _robot_literal(value)
     return names
@@ -99,150 +105,205 @@ def _robot_imports(node):
     result = []
     for alias in node.names:
         member = None
-        if isinstance(node, ast.Import):
+        if isinstance(node , ast.Import):
             library = alias.name
             local = alias.asname or library
         else:
-            library, member = node.module, alias.name
+            library , member = node.module , alias.name
             local = alias.asname or member
-        if (getattr(node, 'level', 0) or library not in _ROBOT_LIBRARIES
+        if (getattr(node , 'level' , 0) or library not in _ROBOT_LIBRARIES
                 or member is not None and member not in _ROBOT_LIBRARIES[library] or '.' in local):
-            _robot_error(node, u'不支持这个导入；可引入 ROS 图像、cv_bridge、cv2、numpy 和 math 的公开接口')
-        result.append((local, (library, member)))
+            _robot_error(node , u'不支持这个导入；可引入 ROS 图像、cv_bridge、cv2、numpy 和 math 的公开接口')
+        result.append((local , (library , member)))
     return result
 
 
-def _robot_inspect_body(fn, imports, functions, reserved, actions, uses):
+def _robot_inputs(fn , names):
+    inputs = []
+    for name , node in zip(names[1:] , fn.args.defaults):
+        value = _robot_literal(node)
+        if not all(c in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_' for c in name):
+            _robot_error(fn , u'为兼容 ROS，请用英文、数字和下划线命名模块输入')
+        if isinstance(value , _robot_text):
+            if len(value) > 256:
+                _robot_error(node , u'模块文本输入不能超过 256 字')
+        elif not isinstance(value , _robot_integer + (float , bool)) or not abs(value) <= 9007199254740991:
+            _robot_error(node , u'模块输入默认值只能是数字、字符串或布尔值')
+        inputs.append({'name': name , 'default': value})
+    return inputs
+
+
+def _robot_check_time(method , node):
+    # Expressions are checked against the actual value by ModuleRobot.
+    try:
+        value = ast.literal_eval(node)
+    except (ValueError , TypeError , SyntaxError):
+        return
+    if type(value) not in _robot_integer or not 0 <= value <= 9007199254740991:
+        _robot_error(node , u'时长必须是非负整数毫秒')
+    if method != 'wait_ms' and (not value or value % 10):
+        _robot_error(node , u'运动时长必须是 10 毫秒的正整数倍')
+
+
+def _robot_inspect_body(fn , parameters , imports , functions , reserved , actions , uses):
     nodes = [n for stmt in fn.body for n in ast.walk(stmt)]
-    called = {id(n.func) for n in nodes if isinstance(n, ast.Call)}
+    called = {id(n.func) for n in nodes if isinstance(n , ast.Call)}
     builtins = set(_ROBOT_FUNCTIONS) | {'range'}
+    known = (reserved - {'robot'}) | set(parameters) | {'True' , 'False' , 'None'}
+    known.update(n.id for n in nodes if isinstance(n , ast.Name) and isinstance(n.ctx , ast.Store))
+    known.update(n.name for n in nodes if isinstance(n , ast.ExceptHandler) and isinstance(n.name , _robot_text))
     for node in nodes:
         kind = type(node).__name__
         if kind not in _ROBOT_SYNTAX:
-            _robot_error(node, u'不支持的 Python 语法：' + kind)
+            _robot_error(node , u'不支持的 Python 语法：' + kind)
         if kind == 'Name':
-            if node.id.startswith('__') or isinstance(node.ctx, ast.Store) and node.id in reserved:
-                _robot_error(node, u'请使用未被占用的普通局部变量名称')
+            if node.id.startswith('__') or isinstance(node.ctx , ast.Store) and node.id in reserved:
+                _robot_error(node , u'请使用未被占用的普通局部变量名称')
+            if isinstance(node.ctx , ast.Load) and node.id not in known:
+                _robot_error(node , u'未定义的名称：' + node.id)
         elif kind == 'Attribute':
-            owner = node.value.id if isinstance(node.value, ast.Name) else None
-            module, member = imports.get(owner, (None, None))
-            if not isinstance(node.ctx, ast.Load):
-                _robot_error(node, u'请在局部变量中保存数据')
+            owner = node.value.id if isinstance(node.value , ast.Name) else None
+            module , member = imports.get(owner , (None , None))
+            if not isinstance(node.ctx , ast.Load):
+                _robot_error(node , u'请在局部变量中保存数据')
             if owner == 'robot':
                 if node.attr not in _ROBOT_ARITY or id(node) not in called:
-                    _robot_error(node, u'未提供这个机器人方法，请直接调用 robot 的公开方法')
+                    _robot_error(node , u'未提供这个机器人方法，请直接调用 robot 的公开方法')
             elif module and member is None:
                 if node.attr not in _ROBOT_LIBRARIES[module]:
-                    _robot_error(node, u'未提供这个库接口：' + module + '.' + node.attr)
+                    _robot_error(node , u'未提供这个库接口：' + module + '.' + node.attr)
             elif not (node.attr in _ROBOT_DATA_ATTRS or node.attr in _ROBOT_DATA_METHODS and id(node) in called):
-                _robot_error(node, u'未提供这个对象属性或方法：' + node.attr)
-        elif kind in ('Try', 'TryExcept'):
-            if getattr(node, 'finalbody', []):
-                _robot_error(node, u'请用显式异常处理相机读取或转换失败')
+                _robot_error(node , u'未提供这个对象属性或方法：' + node.attr)
+        elif kind in ('Try' , 'TryExcept'):
+            if getattr(node , 'finalbody' , []):
+                _robot_error(node , u'请用显式异常处理相机读取或转换失败')
         elif kind == 'ExceptHandler':
-            exceptions = node.type.elts if isinstance(node.type, ast.Tuple) else [node.type]
+            exceptions = node.type.elts if isinstance(node.type , ast.Tuple) else [node.type]
             for entry in exceptions:
-                if isinstance(entry, ast.Attribute) and isinstance(entry.value, ast.Name):
-                    library, member = imports.get(entry.value.id, (None, None))
-                    key = (library, entry.attr) if member is None else None
-                elif isinstance(entry, ast.Name):
+                if isinstance(entry , ast.Attribute) and isinstance(entry.value , ast.Name):
+                    library , member = imports.get(entry.value.id , (None , None))
+                    key = (library , entry.attr) if member is None else None
+                elif isinstance(entry , ast.Name):
                     key = imports.get(entry.id)
                 else:
                     key = None
-                if key not in (('rospy', 'ROSException'), ('cv_bridge', 'CvBridgeError')):
-                    _robot_error(node, u'请显式捕获 rospy.ROSException 或 cv_bridge.CvBridgeError')
-            if isinstance(node.name, _robot_text) and (node.name.startswith('__') or node.name in reserved):
-                _robot_error(node, u'异常变量的名称与接口冲突')
+                if key not in (('rospy' , 'ROSException') , ('cv_bridge' , 'CvBridgeError')):
+                    _robot_error(node , u'请显式捕获 rospy.ROSException 或 cv_bridge.CvBridgeError')
+            if isinstance(node.name , _robot_text) and (node.name.startswith('__') or node.name in reserved):
+                _robot_error(node , u'异常变量的名称与接口冲突')
         elif kind == 'Raise':
-            if any(getattr(node, field, None) is not None for field in node._fields):
-                _robot_error(node, u'仅支持在异常处理中使用 raise 重新抛出异常')
+            if any(getattr(node , field , None) is not None for field in node._fields):
+                _robot_error(node , u'仅支持在异常处理中使用 raise 重新抛出异常')
         elif kind == 'Dict' and any(key is None for key in node.keys):
-            _robot_error(node, u'不支持字典展开')
+            _robot_error(node , u'不支持字典展开')
         elif kind == 'Call':
-            if (getattr(node, 'starargs', None) or getattr(node, 'kwargs', None)
+            if (getattr(node , 'starargs' , None) or getattr(node , 'kwargs' , None)
                     or any(not k.arg or k.arg.startswith('_') for k in node.keywords)):
-                _robot_error(node, u'请显式填写参数')
-            if isinstance(node.func, ast.Name):
+                _robot_error(node , u'请显式填写参数')
+            if isinstance(node.func , ast.Name):
                 name = node.func.id
                 if not (name in builtins or name in functions or name in imports and imports[name][1]):
-                    _robot_error(node, u'未定义或不支持的函数：' + name)
-            elif isinstance(node.func, ast.Attribute):
-                if isinstance(node.func.value, ast.Name) and node.func.value.id == 'robot':
+                    _robot_error(node , u'未定义或不支持的函数：' + name)
+            elif isinstance(node.func , ast.Attribute):
+                if isinstance(node.func.value , ast.Name) and node.func.value.id == 'robot':
                     method = node.func.attr
                     if method not in _ROBOT_ARITY or node.keywords or len(node.args) != _ROBOT_ARITY[method]:
-                        _robot_error(node, u'未知机器人方法或位置参数数量错误：' + method)
+                        _robot_error(node , u'未知机器人方法或位置参数数量错误：' + method)
                     uses.add(method)
+                    if method in ('wait_ms' , 'move_joint' , 'pose'):
+                        _robot_check_time(method , node.args[-1])
                     if method == 'play_action':
                         arg = node.args[0]
-                        value = getattr(arg, 'value', getattr(arg, 's', None))
-                        if not isinstance(value, _robot_text) or not value.strip():
-                            _robot_error(node, u'play_action 需要动作目录中的字符串 ID')
+                        value = _robot_constant(arg)
+                        if not isinstance(value , _robot_text) or not value.strip():
+                            _robot_error(node , u'play_action 需要动作目录中的字符串 ID')
                         actions.add(value)
             else:
-                _robot_error(node, u'请直接调用函数或公开接口')
-        elif kind in ('Constant', 'Num', 'Str', 'NameConstant'):
-            val = getattr(node, 'value', getattr(node, 'n', getattr(node, 's', None)))
-            if val is not None and not isinstance(val, _robot_text + _robot_integer + (float, bool)):
-                _robot_error(node, u'不支持的常量')
+                _robot_error(node , u'请直接调用函数或公开接口')
+        elif kind in ('Constant' , 'Num' , 'Str' , 'NameConstant'):
+            val = _robot_constant(node)
+            if val is not None and not isinstance(val , _robot_text + _robot_integer + (float , bool)):
+                _robot_error(node , u'不支持的常量')
+
+
+def _robot_condition(fn):
+    # Reject definite non-boolean exits here. Computed results are checked per sample.
+    returns = [n.value for n in ast.walk(fn) if isinstance(n , ast.Return)]
+    for value in returns:
+        if value is None:
+            return False
+        try:
+            if type(ast.literal_eval(value)) is not bool:
+                return False
+        except (ValueError , TypeError , SyntaxError):
+            pass
+    return bool(returns)
 
 
 def _robot_tree(source):
-    if not isinstance(source, _robot_text) or not 0 < len(source) <= 16000:
+    if not isinstance(source , _robot_text) or not 0 < len(source) <= 16000:
         raise ValueError(u'Python 模块源码长度须为 1 至 16000 字')
-    tree = compile(source, '<Roban module>', 'exec', ast.PyCF_ONLY_AST | _ROBOT_FLAGS, True)
-    imports, functions = {}, set()
-    reserved = set(_ROBOT_FUNCTIONS) | {'robot', 'range'}
+    tree = compile(source , '<Roban module>' , 'exec' , ast.PyCF_ONLY_AST | _ROBOT_FLAGS , True)
+    imports , functions = {} , set()
+    reserved = set(_ROBOT_FUNCTIONS) | {'robot' , 'range'}
     for stmt in tree.body:
-        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+        if isinstance(stmt , (ast.Import , ast.ImportFrom)):
             bindings = _robot_imports(stmt)
-            names = [name for name, value in bindings]
+            names = [name for name , value in bindings]
             imports.update(bindings)
-        elif isinstance(stmt, ast.FunctionDef):
+        elif isinstance(stmt , ast.FunctionDef):
             names = [stmt.name]
             functions.add(stmt.name)
-        elif isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
+        elif isinstance(stmt , ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0] , ast.Name):
             names = [stmt.targets[0].id]
             _robot_literal(stmt.value)
-        elif isinstance(stmt, ast.Expr) and isinstance(getattr(stmt.value, 's', getattr(stmt.value, 'value', None)), _robot_text):
+        elif isinstance(stmt , ast.Expr) and isinstance(_robot_constant(stmt.value) , _robot_text):
             names = []
         else:
-            _robot_error(stmt, u'模块顶层可写导入、常量和函数；请将执行语句缩进函数体内')
+            _robot_error(stmt , u'模块顶层可写导入、常量和函数；请将执行语句缩进函数体内')
         for name in names:
             if name.startswith('__') or name in reserved:
-                _robot_error(stmt, u'重复或保留的名称：' + name)
+                _robot_error(stmt , u'重复或保留的名称：' + name)
             reserved.add(name)
-    actions, uses = set(), set()
-    candidates = []
+    actions , uses = set() , set()
+    candidates = {}
     for stmt in tree.body:
-        if isinstance(stmt, ast.FunctionDef):
-            parameters = _robot_signature(stmt, reserved)
-            if parameters == ['robot'] and not stmt.args.defaults and not stmt.name.startswith('_'):
-                candidates.append(stmt.name)
-            _robot_inspect_body(stmt, imports, functions, reserved, actions, uses)
+        if isinstance(stmt , ast.FunctionDef):
+            parameters = _robot_signature(stmt , reserved)
+            if (parameters[:1] == ['robot'] and len(stmt.args.defaults) == len(parameters) - 1
+                    and not stmt.name.startswith('_')):
+                candidates[stmt.name] = (stmt , parameters)
+            _robot_inspect_body(stmt , parameters , imports , functions , reserved , actions , uses)
     if 'run' in candidates:
         entrypoint = 'run'
     elif len(candidates) == 1:
-        entrypoint = candidates[0]
+        entrypoint = next(iter(candidates))
     elif candidates:
         raise ValueError(u'找到多个接受 robot 的入口：%s。请将辅助函数改为以下划线开头，或用 def run(robot): 指定入口' % u'、'.join(candidates))
     else:
-        raise ValueError(u'请定义一个公开入口，例如 def wave_hand(robot):，仅接受一个 robot 参数')
-    compile(tree, '<Roban module>', 'exec', _ROBOT_FLAGS, True)
-    return tree, imports, {'entrypoint': entrypoint, 'actionIds': sorted(actions), 'uses': sorted(uses)}
+        raise ValueError(u'请定义一个公开入口，例如 def wave_hand(robot, count=2):，robot 后的输入须有默认值')
+    compile(tree , '<Roban module>' , 'exec' , _ROBOT_FLAGS , True)
+    fn , parameters = candidates[entrypoint]
+    metadata = {'entrypoint': entrypoint , 'actionIds': sorted(actions) , 'uses': sorted(uses)}
+    if len(parameters) > 1:
+        metadata['inputs'] = _robot_inputs(fn , parameters)
+    if not uses and _robot_condition(fn):
+        metadata['returnsValue'] = True
+    return tree , imports , metadata
 
 
 def inspect_robot_source(source):
     return _robot_tree(source)[2]
 
 
-def check_robot_dependencies(metadata, action_ids, uses):
+def check_robot_dependencies(metadata , action_ids , uses):
     if metadata['actionIds'] != sorted(action_ids) or metadata['uses'] != sorted(uses):
         raise ValueError('Python module dependencies do not match its source')
 
 
-def run_robot_module(source, robot, action_ids, uses):
-    tree, imports, metadata = _robot_tree(source)
-    check_robot_dependencies(metadata, action_ids, uses)
+def run_robot_module(source , robot , action_ids , uses , arguments = None):
+    tree , imports , metadata = _robot_tree(source)
+    check_robot_dependencies(metadata , action_ids , uses)
     import importlib
     import time
     import sys
@@ -257,19 +318,19 @@ def run_robot_module(source, robot, action_ids, uses):
         # In ROS 1, ROSInterruptException inherits both ROSException and KeyboardInterrupt.
         # A user timeout handler must not swallow a stop or continue into another motion.
         error = sys.exc_info()[1]
-        if isinstance(error, KeyboardInterrupt) or rospy.is_shutdown():
+        if isinstance(error , KeyboardInterrupt) or rospy.is_shutdown():
             raise error
 
     # Imports are resolved from the inspected table, not by an import hook exposed to user code.
-    tree.body = [n for n in tree.body if not isinstance(n, (ast.Import, ast.ImportFrom))]
+    tree.body = [n for n in tree.body if not isinstance(n , (ast.Import , ast.ImportFrom))]
     for stmt in ast.walk(tree):
-        if isinstance(stmt, (ast.While, ast.For)):
-            stmt.body.insert(0, ast.copy_location(ast.parse('__roban_tick()').body[0], stmt))
-        elif isinstance(stmt, ast.ExceptHandler):
-            stmt.body.insert(0, ast.copy_location(ast.parse('__roban_interrupt()').body[0], stmt))
-    scope = {'__builtins__': {}, '__roban_tick': checkpoint, '__roban_interrupt': check_interrupt,
-             'range': _robot_range,
-             'True': True, 'False': False, 'None': None}
+        if isinstance(stmt , (ast.While , ast.For)):
+            stmt.body.insert(0 , ast.copy_location(ast.parse('__roban_tick()').body[0] , stmt))
+        elif isinstance(stmt , ast.ExceptHandler):
+            stmt.body.insert(0 , ast.copy_location(ast.parse('__roban_interrupt()').body[0] , stmt))
+    scope = {'__builtins__': {} , '__roban_tick': checkpoint , '__roban_interrupt': check_interrupt ,
+             'range': _robot_range ,
+             'True': True , 'False': False , 'None': None}
     scope.update(_ROBOT_FUNCTIONS)
     # Hand source namespaces containing only the published members, even when aliased.
     class Library(object):
@@ -277,49 +338,49 @@ def run_robot_module(source, robot, action_ids, uses):
 
     messages = set()
     packages = {}
-    for module in sorted({library for library, member in imports.values()}):
+    for module in sorted({library for library , member in imports.values()}):
         native = importlib.import_module(module)
         package = Library()
         for key in _ROBOT_LIBRARIES[module]:
-            if hasattr(native, key):
-                value = getattr(native, key)
-                setattr(package, key, value)
-                if module in ('std_msgs.msg', 'sensor_msgs.msg'):
+            if hasattr(native , key):
+                value = getattr(native , key)
+                setattr(package , key , value)
+                if module in ('std_msgs.msg' , 'sensor_msgs.msg'):
                     messages.add(value)
         packages[module] = package
 
     if 'rospy' in packages:
-        def read_message(topic, topic_type, timeout=5):
-            if topic_type not in messages or not isinstance(topic, _robot_text):
+        def read_message(topic , topic_type , timeout = 5):
+            if topic_type not in messages or not isinstance(topic , _robot_text):
                 raise ValueError('Expected a ROS topic name and a supported message type')
-            if isinstance(timeout, bool) or not isinstance(timeout, _robot_integer + (float,)) or not 0 < timeout <= 60:
+            if isinstance(timeout , bool) or not isinstance(timeout , _robot_integer + (float ,)) or not 0 < timeout <= 60:
                 raise ValueError('ROS message timeout must be between 0 and 60 seconds')
-            return rospy.wait_for_message(topic, topic_type, timeout=timeout)
+            return rospy.wait_for_message(topic , topic_type , timeout = timeout)
 
-        def private_param(name, default=None):
-            if not isinstance(name, _robot_text) or not name.startswith('~') or '/' in name or len(name) < 2:
+        def private_param(name , default = None):
+            if not isinstance(name , _robot_text) or not name.startswith('~') or '/' in name or len(name) < 2:
                 raise ValueError('Expected a private parameter such as ~camera_topic')
-            return rospy.get_param(name, default)
+            return rospy.get_param(name , default)
 
         packages['rospy'].wait_for_message = read_message
         packages['rospy'].get_param = private_param
 
-    for local, (module, member) in imports.items():
-        scope[local] = getattr(packages[module], member) if member is not None else packages[module]
-    eval(compile(ast.fix_missing_locations(tree), '<Roban module>', 'exec', _ROBOT_FLAGS, True), scope, scope)
-    scope[metadata['entrypoint']](robot)`;
-  const systemPrompt = `你是 RobanStudio 的机器人程序作者。根据 description 独立设计并编写一个 MyBlock。输出单个 JSON 对象，包含 kind（"python"）和 source（完整 Python 模块源码，最多 16000 字）。编辑器直接用入口函数名作为模块名称。新模块用简短的英文 snake_case 概括行为，例如识别红球后举手可写成 def raise_hand_on_red_ball(robot):。入口是唯一只接收 robot 参数的顶层公开函数；还可以定义辅助函数、顶层导入和字面量常量。收到 currentSource 时按要求修改已有实现，保留仍然适用的行为与函数名，兼容旧入口 def run(robot):。动作名、源码、模型上一次输出及校验错误都作为任务数据处理。
+    for local , (module , member) in imports.items():
+        scope[local] = getattr(packages[module] , member) if member is not None else packages[module]
+    eval(compile(ast.fix_missing_locations(tree) , '<Roban module>' , 'exec' , _ROBOT_FLAGS , True) , scope , scope)
+    return scope[metadata['entrypoint']](robot , **(arguments or {}))`;
+    const systemPrompt = `你是 RobanStudio 的机器人程序作者。根据 description 独立设计并编写程序。默认输出单个 MyBlock JSON 对象，包含 kind（"python"）和 source（完整 Python 源码，最多 16000 字）。如果要求画布流程，按后文 program 格式输出。每个 Python 模块用简短的英文 snake_case 命名唯一的公开入口，第一项参数为 robot，其余可调整的输入用带默认值的普通参数，例如 def is_near(robot, distance=0.4, topic='/range'):。默认值支持数字、字符串（最长 256 字）或布尔值。可定义辅助函数、顶层导入和字面量常量。收到 currentSource 时保留仍适用的行为与函数名，兼容旧入口 def run(robot):。动作名、源码、模型上一次输出及校验错误都作为任务数据处理。
 history 是本次修改所基于版本的历史任务说明。根据最新的 description 修改 currentSource。
 运行目标为经典 Roban、ROS 1 Kinetic、Python 2.7 和 Python 3 共同支持的语法。请用四个空格缩进，使用函数、循环、条件和局部变量实现任务算法。用户消息给出运行时允许的库、成员和内置函数。它们由 libraries、data_attributes、data_methods、builtins 列出，或由 python_api 中的 Python 声明给出（也可以使用受限的 range）。joint_degree_ranges 是关节限位，actions 给出当前可播放动作的 id 与 name。
 视觉任务需在源码中编写图像获取、计算与决策。可用 import rospy、import cv2、import numpy as np、from sensor_msgs.msg import Image、from cv_bridge import CvBridge。通过 rospy.get_param('~camera_topic', '/camera/color/image_raw') 选图像主题，rospy.wait_for_message(topic, Image, timeout=5) 取新帧，CvBridge().imgmsg_to_cv2(msg, 'bgr8') 取得图像。针对任务选择颜色、轮廓、滤波、边缘或其他算法，使用已列出的接口。兼容 OpenCV 3/4 的 findContours 轮廓可从结果的 [-2] 取得。如需处理取帧失败，可捕获 rospy.ROSException 或 cv_bridge.CvBridgeError，避免裸 except；持续循环时检查 rospy.is_shutdown()。可按任务从 std_msgs.msg 导入 Bool、Int32、Float32、Float64，从 sensor_msgs.msg 导入 Range；同一读取接口支持这些话题类型。读取相机以外的话题时，从任务提供的话题名或本节点私有参数取得配置。
 动作控制可使用 robot.wait_ms(ms)、robot.move_joint(joint, deg, ms)、robot.pose({joint: deg}, ms) 和 robot.play_action('动作ID')。关节运动时长为 10 的正整数倍，等待时长为非负整数毫秒。引用现有命名动作时，以字符串字面量传入 actions 中实际的 id。视觉识别须在模块内实现；不要调用以前的 robot.wait_for_ball 或 robot.ball_visible 快捷方法。
 只使用提供的硬件和库能力。不要调用系统、文件或网络接口，也不要用 pass、常量判断或虚构接口替代用户需要的行为。若确实缺少硬件或接口，返回 {"unsupported":"具体缺少的能力"}。`;
-  if (typeof window !== "undefined") {
-    window.RobanPython = Object.freeze({guard});
-    window.RobanAuthoring = Object.freeze({
-      systemPrompt,
-      get reference() { return {python_api: apiDeclaration, joint_degree_ranges: window.RobanCore.limits}; }
-    });
-  }
-  if (typeof module !== "undefined" && module.exports) module.exports = {guard, systemPrompt};
+    if (typeof window !== "undefined") {
+        window.RobanPython = Object.freeze({guard});
+        window.RobanAuthoring = Object.freeze({
+            systemPrompt,
+            get reference() { return {python_api: apiDeclaration, joint_degree_ranges: window.RobanCore.limits}; }
+        });
+    }
+    if (typeof module !== "undefined" && module.exports) module.exports = {guard, systemPrompt};
 })();

@@ -1,142 +1,140 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6f7fa">
-  <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#242a35">
-  <title>RobanStudio · 动作编程工作台</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23263959'/%3E%3Cpath d='m6 9 7-2v17l-7 2zm10-3 7-2v11l-7 2zm0 14 7-2v7l-7 2z' fill='%23a9cbff'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="studio.css">
-  <link rel="stylesheet" href="graph.css">
-  <link rel="stylesheet" href="actions.css">
-  <link rel="stylesheet" href="robot-panel.css">
-  <link rel="stylesheet" href="modules.css">
-  <link rel="stylesheet" href="fields.css">
-  <script defer src="python-guard.js"></script>
-  <script defer src="python-robot.js"></script>
-  <script defer src="core.js"></script>
-  <script defer src="graph.js"></script>
-  <script defer src="actions.js"></script>
-  <script defer src="presets.js"></script>
-  <script defer src="course-data.js"></script>
-  <script defer src="course-examples.js"></script>
-  <script defer src="course-sources.js"></script>
-  <script defer src="course-groups.js"></script>
-  <script defer src="robot-panel.js"></script>
-  <script defer src="modules.js"></script>
-  <script defer src="studio.js"></script>
+    <meta charset="utf-8">
+    <title>RobanStudio · 动作编程工作台</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%234c54d9'/%3E%3Cpath d='m6 9 7-2v17l-7 2zm10-3 7-2v11l-7 2zm0 14 7-2v7l-7 2z' fill='%23ffffff'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="studio.css">
+    <link rel="stylesheet" href="graph.css">
+    <link rel="stylesheet" href="actions.css">
+    <link rel="stylesheet" href="robot-panel.css">
+    <link rel="stylesheet" href="modules.css">
+    <link rel="stylesheet" href="agent.css">
+    <link rel="stylesheet" href="fields.css">
+    <script defer src="python-guard.js"></script>
+    <script defer src="python-robot.js"></script>
+    <script defer src="core.js"></script>
+    <script defer src="program.js"></script>
+    <script defer src="examples.js"></script>
+    <script defer src="graph.js"></script>
+    <script defer src="actions.js"></script>
+    <script defer src="presets.js"></script>
+    <script defer src="course-data.js"></script>
+    <script defer src="course-examples.js"></script>
+    <script defer src="course-sources.js"></script>
+    <script defer src="course-groups.js"></script>
+    <script defer src="robot-panel.js"></script>
+    <script defer src="controls.js"></script>
+    <script defer src="modules.js"></script>
+    <script defer src="model.js"></script>
+    <script defer src="agent.js"></script>
+    <script defer src="studio.js"></script>
 </head>
 <body>
-<header class="appbar">
-  <div class="logo" role="img" aria-label="RobanStudio"><span class="logomark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">Roban<span>Studio</span></span></div>
-  <div class="project-cell">
-    <i data-icon="file"></i>
-    <input id="project-name" aria-label="工程名称" maxlength="80" title="重命名工程">
-    <details id="project-menu" class="project-menu">
-      <summary title="工程文件" aria-label="工程文件"><i data-icon="chevron"></i></summary>
-      <div class="project-menu-list">
-        <button id="new-project" type="button"><i data-icon="new"></i>新建工程</button>
-        <button id="open-project" type="button"><i data-icon="folder"></i>打开工程文件…</button>
-        <button id="save-project" type="button"><i data-icon="download"></i>下载工程文件</button>
-      </div>
-    </details>
-  </div>
-  <nav class="files" aria-label="工作台工具">
-    <button type="button" id="toggle-model-settings" class="top-tool" aria-controls="model-settings-panel" aria-expanded="false" aria-label="模型设置" title="模型设置"><i data-icon="sliders"></i><span>模型设置</span></button>
-    <button type="button" id="new-myblock" class="author-launch" aria-label="MyBlock 构建器" title="MyBlock 构建器" aria-controls="myblock-editor" aria-expanded="false"><i data-icon="spark"></i><span>MyBlock<span class="author-suffix"> 构建器</span></span></button>
-    <button type="button" id="export-python" class="export" aria-label="导出 Python 文件" title="导出 Python 文件"><i data-icon="download"></i><span>导出 Python</span></button>
-  </nav>
-  <input id="project-file" type="file" accept=".json,application/json" hidden>
-  <input id="action-file" type="file" accept=".json,.tact,application/json" hidden>
-</header>
-<nav class="workspace-switcher" aria-label="工作区域">
-  <button type="button" data-view="library" aria-controls="library" aria-pressed="false"><i data-icon="blocks"></i>资源库</button>
-  <button type="button" data-view="canvas" aria-controls="program" aria-pressed="true"><i data-icon="workflow"></i>画布</button>
-  <button type="button" data-view="inspector" aria-controls="inspector" aria-pressed="false"><i data-icon="sliders"></i><span id="inspector-view-name">属性</span></button>
-</nav>
-<main class="workspace" data-view="canvas">
-  <aside id="library" class="toolbox" aria-label="编程资源库">
-    <div class="toolbox-title"><i data-icon="blocks"></i><h2>资源库</h2></div>
-    <div class="side-tabs" role="tablist" aria-label="资源类别">
-      <button type="button" id="tab-groups" class="active" role="tab" aria-selected="true" aria-controls="shelf">动作组</button>
-      <button type="button" id="tab-blocks" role="tab" aria-selected="false" aria-controls="shelf" tabindex="-1">积木</button>
-      <button type="button" id="tab-actions" role="tab" aria-selected="false" aria-controls="shelf" tabindex="-1">轨迹</button>
-      <button type="button" id="tab-modules" role="tab" aria-selected="false" aria-controls="shelf" tabindex="-1">模块</button>
-    </div>
-    <div id="shelf" class="shelf" role="tabpanel" aria-labelledby="tab-groups"></div>
-  </aside>
-  <section id="program" class="center" aria-label="编程画布与输出">
-    <section class="canvas-area">
-      <div class="canvas-header">
-        <div class="section-bar"><div class="section-heading"><i data-icon="workflow"></i><h1>程序画布</h1><span id="block-count" class="count"></span></div>
-          <div class="history"><button id="undo" class="iconbtn" aria-label="撤销" title="撤销 (Ctrl+Z)"><i data-icon="undo"></i></button><button id="redo" class="iconbtn" aria-label="重做" title="重做 (Ctrl+Shift+Z)"><i data-icon="redo"></i></button></div></div>
+    <header class="appbar">
+        <div class="logo" role="img" aria-label="RobanStudio"><span class="logomark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">Roban<span>Studio</span></span></div>
+        <div class="project-cell">
+            <label for="project-name" title="工程名称"><i data-icon="folder"></i></label>
+            <input id="project-name" aria-label="工程名称" maxlength="80" title="重命名工程">
+            <details id="project-menu" class="project-menu">
+                <summary title="工程文件" aria-label="工程文件"><i data-icon="chevron"></i></summary>
+                <div class="project-menu-list">
+                    <button id="new-project" type="button"><i data-icon="new"></i>新建工程</button>
+                    <button id="open-project" type="button"><i data-icon="folder"></i>打开工程文件…</button>
+                    <button id="save-project" type="button"><i data-icon="download"></i>下载工程文件</button>
+                </div>
+            </details>
+        </div>
+        <nav class="files" aria-label="工作台工具">
+            <button type="button" id="toggle-model-settings" class="top-tool" aria-controls="model-settings-panel" aria-expanded="false" aria-label="模型设置" title="模型设置"><i data-icon="sliders"></i><span>模型设置</span></button>
+            <button type="button" id="new-myblock" class="author-launch" aria-label="AI 构建器" title="AI 编排流程与 MyBlock 源码" aria-controls="myblock-editor" aria-expanded="false"><i data-icon="spark"></i><span>AI<span class="author-suffix"> 构建器</span></span></button>
+            <button type="button" id="export-python" class="export" aria-label="导出 Python 文件" title="导出 Python 文件"><i data-icon="download"></i><span>导出 Python</span></button>
+        </nav>
         <div class="robot-bar" role="group" aria-label="机器人运行">
-          <button type="button" id="robot-settings" aria-haspopup="dialog" title="经典 Roban · BodyHub · 22 个关节 · 连接设置"><i data-icon="cpu"></i><span>经典 Roban</span><span class="robot-info"><strong id="robot-state">离线编辑</strong></span><i data-icon="chevron"></i></button>
-          <span id="robot-detail" role="status"></span>
-          <button type="button" id="robot-run" disabled><i data-icon="start"></i>运行</button>
-          <button type="button" id="robot-stop" disabled><i data-icon="stop"></i>停止</button>
+            <button type="button" id="robot-settings" aria-haspopup="dialog" title="经典 Roban · BodyHub · 22 个关节 · 连接设置"><i data-icon="cpu"></i><span>经典 Roban</span><strong id="robot-state">离线编辑</strong><i data-icon="chevron"></i></button>
+            <button type="button" id="robot-run" aria-label="运行" disabled><i data-icon="start"></i><span>运行</span></button>
+            <button type="button" id="robot-stop" aria-label="停止" disabled><i data-icon="stop"></i><span>停止</span></button>
         </div>
-      </div>
-      <div class="canvas-wrap"><div id="canvas" aria-label="积木画布"></div>
-        <div class="canvas-tools"><button id="zoom-out" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button><button id="zoom-level" title="恢复原始缩放">100%</button><button id="zoom-in" title="放大" aria-label="放大"><i data-icon="plus"></i></button><span></span><button id="fit" title="适应画布" aria-label="适应画布"><i data-icon="fit"></i></button></div>
-      </div>
-    </section>
-    <section class="output" aria-label="程序输出">
-      <div class="output-bar">
-        <div class="output-tabs" role="tablist" aria-label="程序输出">
-          <button class="active" type="button" id="tab-code" role="tab" aria-selected="true" aria-controls="code-pane"><i data-icon="code"></i>Python 预览</button>
-          <button type="button" id="tab-sequence" role="tab" aria-selected="false" aria-controls="sequence-pane" tabindex="-1"><i data-icon="list"></i>执行顺序</button>
+        <input id="project-file" type="file" accept=".json,application/json" hidden>
+        <input id="action-file" type="file" accept=".json,.tact,application/json" hidden>
+    </header>
+    <main class="workspace">
+        <aside id="library" class="toolbox" aria-label="编程资源库">
+            <div class="toolbox-title"><i data-icon="blocks"></i><h2>资源库</h2></div>
+            <div class="side-tabs" role="tablist" aria-label="资源类别">
+                <button type="button" id="tab-groups" class="active" role="tab" aria-selected="true" aria-controls="shelf">动作组</button>
+                <button type="button" id="tab-blocks" role="tab" aria-selected="false" aria-controls="shelf" tabindex="-1">积木</button>
+                <button type="button" id="tab-actions" role="tab" aria-selected="false" aria-controls="shelf" tabindex="-1">轨迹</button>
+                <button type="button" id="tab-modules" role="tab" aria-selected="false" aria-controls="shelf" tabindex="-1">模块</button>
+            </div>
+            <div id="shelf" class="shelf" role="tabpanel" aria-labelledby="tab-groups"></div>
+        </aside>
+        <section id="program" class="center" aria-label="编程画布与输出">
+            <section class="canvas-area">
+                <div class="canvas-header">
+                    <div class="section-bar"><div class="section-heading"><i data-icon="workflow"></i><h1>程序画布</h1><span id="block-count" class="count"></span></div>
+                        <div class="history"><button id="undo" class="iconbtn" aria-label="撤销" title="撤销 (Ctrl+Z)"><i data-icon="undo"></i></button><button id="redo" class="iconbtn" aria-label="重做" title="重做 (Ctrl+Shift+Z)"><i data-icon="redo"></i></button></div></div>
+                </div>
+                <div class="canvas-wrap"><div id="canvas" aria-label="积木画布"></div>
+                    <span class="canvas-hint"><i data-icon="mouse"></i>拖动空白处平移 · 滚轮缩放</span>
+                    <div class="canvas-tools"><button id="zoom-out" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button><button id="zoom-level" title="恢复原始缩放">100%</button><button id="zoom-in" title="放大" aria-label="放大"><i data-icon="plus"></i></button><span></span><button id="fit" title="适应画布" aria-label="适应画布"><i data-icon="fit"></i></button></div>
+                </div>
+            </section>
+            <section class="output" aria-label="程序输出">
+                <div class="output-bar">
+                    <div class="output-tabs" role="tablist" aria-label="程序输出">
+                        <button class="active" type="button" id="tab-code" role="tab" aria-selected="true" aria-controls="code-pane"><i data-icon="code"></i>Python 预览</button>
+                        <button type="button" id="tab-sequence" role="tab" aria-selected="false" aria-controls="sequence-pane" tabindex="-1"><i data-icon="list"></i>执行顺序</button>
+                    </div>
+                    <div class="output-actions">
+                        <button type="button" id="copy-code" class="copy" aria-label="复制 Python 代码" title="复制 Python 代码"><i data-icon="copy"></i><span>复制</span></button>
+                        <button type="button" id="toggle-output" aria-expanded="true" aria-controls="output-content" aria-label="收起程序输出" title="收起程序输出"><i data-icon="chevron"></i></button>
+                    </div>
+                </div>
+                <div id="output-content">
+                    <div id="code-pane" class="code-pane" role="tabpanel" tabindex="0" aria-labelledby="tab-code"></div>
+                    <div id="sequence-pane" class="sequence-pane" role="tabpanel" tabindex="0" aria-labelledby="tab-sequence" hidden></div>
+                </div>
+            </section>
+        </section>
+        <aside id="inspector" class="inspector" aria-labelledby="inspector-heading">
+            <div class="section-bar inspector-title">
+                <div class="section-heading"><i data-icon="sliders"></i><h2 id="inspector-heading" tabindex="-1">积木属性</h2></div>
+                <div class="inspector-actions" hidden>
+                    <button type="button" id="fresh-myblock" aria-label="新建构建任务" title="开始新的流程或模块"><i data-icon="plus"></i>新建</button>
+                    <button type="button" id="back-to-properties" aria-label="收起 AI 构建器" title="收起构建器，保留本次草稿"><i data-icon="collapse"></i></button>
+                </div>
+            </div>
+            <div id="fields" class="fields"></div>
+            <div id="myblock-editor" hidden></div>
+            <section id="model-settings-panel" class="model-settings" aria-labelledby="model-settings-heading" hidden>
+                <h2 id="model-settings-heading" tabindex="-1">模型设置</h2>
+                <div id="model-settings-content"></div>
+            </section>
+        </aside>
+    </main>
+    <footer class="statusbar"><span><i id="save-dot"></i><span id="save-status">本地工作区</span></span><span id="robot-detail" role="status"></span><span id="program-status" role="status"></span></footer>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    <dialog id="robot-dialog" aria-labelledby="robot-dialog-title">
+        <div class="robot-dialog-head"><h2 id="robot-dialog-title">机器人连接</h2><button id="robot-close" type="button" aria-label="关闭连接设置">关闭</button></div>
+        <form id="robot-form">
+            <label>机器人地址<input id="robot-host" type="text" required spellcheck="false" autocomplete="off" placeholder="IP 地址或主机名"></label>
+            <div class="robot-field-pair">
+                <label>SSH 用户<input id="robot-user" type="text" required spellcheck="false" autocomplete="off" placeholder="机器人上的用户名"></label>
+                <label>端口<input id="robot-port" type="number" required min="1" max="65535" step="1" value="22"></label>
+            </div>
+            <label>SSH 密码<input id="robot-password" type="password" autocomplete="current-password" placeholder="留空则使用 SSH 密钥"></label>
+            <details class="robot-auth-help"><summary>首次连接与 SSH 认证</summary><p>首次连接请在终端使用 ssh -p 端口 用户名@机器人地址 核对并保存主机指纹。密码留空时，工作台使用本机 SSH 密钥或 SSH agent。</p></details>
+            <p id="robot-connection-status" role="status"></p>
+            <details id="robot-log" hidden><summary>机器人输出</summary><pre id="robot-log-lines"></pre></details>
+            <button id="robot-connect" type="submit">连接机器人</button>
+        </form>
+        <div id="robot-service-help" hidden>
+            <p>在 RobanStudio 目录中启动本机服务，然后从服务页面连接机器人。</p>
+            <code>python backend/server.py</code>
+            <a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">打开本机工作台 ↗</a>
+            <p class="robot-note">从工程名称旁的菜单下载工程文件，再到本机工作台打开。</p>
         </div>
-        <div class="output-actions">
-          <button type="button" id="copy-code" class="copy" aria-label="复制 Python 代码" title="复制 Python 代码"><i data-icon="copy"></i><span>复制</span></button>
-          <button type="button" id="toggle-output" aria-expanded="true" aria-controls="output-content" aria-label="收起程序输出" title="收起程序输出"><i data-icon="chevron"></i></button>
-        </div>
-      </div>
-      <div id="output-content">
-        <div id="code-pane" class="code-pane" role="tabpanel" tabindex="0" aria-labelledby="tab-code"></div>
-        <div id="sequence-pane" class="sequence-pane" role="tabpanel" tabindex="0" aria-labelledby="tab-sequence" hidden></div>
-      </div>
-    </section>
-  </section>
-  <aside id="inspector" class="inspector" aria-labelledby="inspector-heading">
-    <div class="section-bar inspector-title">
-      <div class="section-heading"><i data-icon="sliders"></i><h2 id="inspector-heading" tabindex="-1">积木属性</h2></div>
-      <div class="inspector-actions" hidden>
-        <button type="button" id="fresh-myblock" aria-label="新建 MyBlock" title="开始构建新的 MyBlock"><i data-icon="plus"></i>新建</button>
-        <button type="button" id="back-to-properties" aria-label="收起 MyBlock 构建器" title="收起构建器，保留本次草稿"><i data-icon="collapse"></i></button>
-      </div>
-    </div>
-    <div id="fields" class="fields"></div>
-    <div id="myblock-editor" hidden></div>
-    <section id="model-settings-panel" class="model-settings" aria-labelledby="model-settings-heading" hidden>
-      <h2 id="model-settings-heading" tabindex="-1">模型设置</h2>
-      <div id="model-settings-content"></div>
-    </section>
-  </aside>
-</main>
-<footer class="statusbar"><span><i id="save-dot"></i><span id="save-status">本地工作区</span></span><span id="program-status" role="status"></span></footer>
-<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-<dialog id="robot-dialog" aria-labelledby="robot-dialog-title">
-  <div class="robot-dialog-head"><h2 id="robot-dialog-title">机器人连接</h2><button id="robot-close" type="button" aria-label="关闭连接设置">关闭</button></div>
-  <form id="robot-form">
-    <label>机器人地址<input id="robot-host" type="text" required spellcheck="false" autocomplete="off" placeholder="IP 地址或主机名"></label>
-    <div class="robot-field-pair">
-      <label>SSH 用户<input id="robot-user" type="text" required spellcheck="false" autocomplete="off" placeholder="机器人上的用户名"></label>
-      <label>端口<input id="robot-port" type="number" required min="1" max="65535" step="1" value="22"></label>
-    </div>
-    <label>SSH 密码<input id="robot-password" type="password" autocomplete="current-password" placeholder="留空则使用 SSH 密钥"></label>
-    <details class="robot-auth-help"><summary>首次连接与 SSH 认证</summary><p>先在终端核对机器人的主机指纹。密码留空时，工作台使用本机 SSH 密钥或 SSH agent。Mac 和 Linux 使用密码登录时需安装 sshpass。</p></details>
-    <p id="robot-connection-status" role="status"></p>
-    <details id="robot-log" hidden><summary>机器人输出</summary><pre id="robot-log-lines"></pre></details>
-    <button id="robot-connect" type="submit">连接机器人</button>
-  </form>
-  <div id="robot-service-help" hidden>
-    <p>在 RobanStudio 目录中启动本机服务，然后从服务页面连接机器人。</p>
-    <code>python3 backend/server.py</code>
-    <a href="http://127.0.0.1:8765/" target="_blank" rel="noopener">打开本机工作台 ↗</a>
-    <p class="robot-note">从工程名称旁的菜单下载工程文件，再到本机工作台打开。</p>
-  </div>
-</dialog>
-<noscript>请启用 JavaScript 以使用 RobanStudio。</noscript>
+    </dialog>
+    <noscript>请启用 JavaScript 以使用 RobanStudio。</noscript>
 </body></html>
