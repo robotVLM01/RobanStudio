@@ -349,7 +349,6 @@
         intent.placeholder = "描述任务，或提出修改要求…";
         const send = button("发送", generate);
         send.className = "module-primary";
-        send.title = "发送任务（⌘ / Ctrl + Enter）";
         const stop = button("停止", stopGeneration);
         stop.className = "agent-stop";
         const context = element("span", "agent-context");
@@ -358,7 +357,8 @@
         modes.push(["python", "Python 模块"]);
         const target = select(modes, original ? "python" : "program", updateControls);
         target.setAttribute("aria-label", "生成内容");
-        const provider = button("设置模型", () => document.getElementById("toggle-model-settings").click());
+        const openSettings = () => document.getElementById("toggle-model-settings").click();
+        const provider = button("设置模型", openSettings);
         provider.className = "agent-provider";
         const basis = select([["draft", "上一版草稿"], ["source", "当前模块源码"]], "draft", updateControls);
         basis.setAttribute("aria-label", "本次修改的基础版本");
@@ -398,21 +398,17 @@
             sizing?.refresh();
             const busy = Boolean(generation || validation);
             const service = usesBackend();
-            const needsSettings = !model.configured;
             const isProgram = target.value !== "python";
             const revise = target.value === "revise";
-            provider.hidden = !model.configured;
-            provider.textContent = model.configured;
-            provider.title = model.configured || "填写模型 ID 和密钥";
+            provider.textContent = model.configured || "设置模型";
+            provider.title = model.configured ? "设置模型 · " + model.configured : "填写模型 ID 和密钥";
             provider.classList.toggle("is-ready", !!model.configured);
             target.disabled = busy || Boolean(candidate);
             target.hidden = Boolean(original) || Boolean(candidate);
             intent.placeholder = candidate ? "继续修改这份草稿…" : revise ? "描述当前流程中需要改动的部分…" :
                 isProgram ? "描述流程、条件和动作…" : "描述模块的输入、算法和输出…";
-            send.textContent = needsSettings ? "设置模型" : "发送";
-            send.disabled = busy || Boolean(model.probing) || (!needsSettings && !intent.value.trim());
-            send.title = needsSettings ? "配置此页面使用的模型" : "发送任务（⌘ / Ctrl + Enter）";
-            send.hidden = Boolean(generation);
+            send.disabled = busy || model.probing || !intent.value.trim();
+            send.title = model.configured ? "发送任务（⌘ / Ctrl + Enter）" : "发送前请先设置模型，输入的内容会保留";
             stop.hidden = !generation;
             basis.hidden = !candidate || isProgram || !hasSource();
             basis.disabled = busy;
@@ -567,12 +563,8 @@
         }
         async function generate() {
             const task = intent.value.trim();
-            if (generation || validation || model.probing) return;
-            if (!model.configured) {
-                document.getElementById("toggle-model-settings")?.click();
-                return;
-            }
-            if (!task) return;
+            if (!task || generation || validation || model.probing) return;
+            if (!model.configured) return openSettings();
             const workingSource = source.value;
             const isProgram = target.value !== "python";
             const parent = basis.hidden || basis.value === "draft" ? candidate : null;

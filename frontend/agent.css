@@ -44,7 +44,7 @@
     padding-inline: 0; border: none; justify-self: start; font-size: .8125rem; color: var(--accent);
 }
 .agent-welcome .agent-example:hover:not(:disabled) { background: transparent; text-decoration: underline; }
-.agent-connection { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.agent-connection { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 6px; }
 .agent-connection .agent-provider {
     display: block; min-height: 26px; max-width: 48%; padding: 3px 6px; border: 0;
     background: var(--accent-soft); color: var(--accent); font-size: .75rem; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
@@ -60,10 +60,9 @@
     border: 0; background: transparent;
     padding: 8px 2px; width: 100%; min-height: 4.6em; font: inherit; line-height: 1.5;
 }
-.agent-composer-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.agent-composer-bar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
 .agent-context, .agent-composer-bar select { color: var(--sub); font-size: 12px; }
-.agent-composer-bar :is(.module-primary, .agent-stop) { margin-left: auto; }
-.agent-composer-bar select { max-width: min(100%, 11em); width: auto; padding: 3px 5px; background: var(--surface); border-color: var(--line); }
+.agent-composer-bar select { margin-right: auto; max-width: min(100%, 11em); width: auto; padding: 3px 5px; background: var(--surface); border-color: var(--line); }
 .agent-stop { color: var(--danger); }
 .agent-turn { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
 .agent-question {
