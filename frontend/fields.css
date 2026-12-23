@@ -13,6 +13,7 @@ textarea { resize: none; }
 .module-dialog .module-name { width: 100%; }
 .field .unit-input { justify-self: start; max-inline-size: 100%; }
 .field .unit-input input { min-inline-size: min(8ch, 100%); }
+.flow-pair .field .unit-input input { inline-size: 100%; min-inline-size: 0; }
 @supports (field-sizing: content) {
     .field .unit-input input,
     .ra-dialog .ra-field input, :where(.module-dialog) .module-field input:not(.module-name) {

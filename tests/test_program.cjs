@@ -6,7 +6,7 @@ const fs = require("node:fs");
 
 global.window = {};
 const inspect = require("../backend/check-python.cjs");
-for (const name of ["python-guard", "python-robot", "core", "program", "presets", "examples",
+for (const name of ["python-guard", "python-robot", "core", "flow", "program", "presets", "examples",
     "course-data", "course-examples", "course-sources", "course-groups"]) {
     require("../frontend/" + name + ".js");
 }
@@ -42,6 +42,25 @@ test("both supplied projects still compile to their documented Python scripts", 
         assert.equal(compiled.code, fs.readFileSync(stem + ".py", "utf8").replaceAll("\r\n", "\n"));
         assert.deepEqual(runner(p).nodeIds, compiled.ordered.slice(1).map(node => node.id));
     }
+});
+
+test("the loop example reuses matching versions without changing edited course movements", () => {
+    const p = project({steps: [step("repeat", {})], modules: []});
+    let serial = 0;
+    const insert = () => window.RobanExamples.firstTurn(p, () => "course_" + ++serial);
+    const original = insert();
+    assert.deepEqual(insert(), original);
+    assert.deepEqual(p.modules.map(m => m.name), ["举手", "点头"]);
+    const edited = p.modules[0];
+    const firstKey = edited.nodes[1].params;
+    Object.values(firstKey.points)[0][0] += 0.1;
+    const saved = structuredClone(edited);
+    p.nodes[1].params = insert();
+    assert.equal(p.modules.length, 3);
+    assert.deepEqual(edited, saved);
+    const {code, usedModules} = core.compile(p);
+    assert.deepEqual(usedModules.map(m => m.id), ["course_2", "course_3"]);
+    assert.match(code, /if turn_1 == 1:\n +module_2\(\)  # 举手\n +else:\n +module_1\(\)  # 点头/);
 });
 
 test("the Agent exposes course groups but only imports references of accepted steps", () => {
@@ -144,6 +163,69 @@ test("revising a connected program sends only public inputs and preserves detach
     assert.throws(() => program.replaceRange(p, updated.ordered, ordered.slice(1), replacement), /已更改/);
     program.replaceRange(p, updated.ordered, updated.ordered.slice(1, 3), [{...wait(120), id: "combined"}]);
     assert.deepEqual(core.compile(p).ordered.map(s => s.id), ["0", "combined", "new_2"]);
+});
+
+test("revision identity ignores layout but detects reordered, changed and removed steps", () => {
+    const before = [wait(100), wait(500), wait(100)].map((s, i) => ({...s, id: String(i), x: i * 196}));
+    const current = structuredClone(before);
+    current[1].x += 50;
+    assert.ok(program.sameChain(before, current));
+    current[1].params.duration_ms = 1200;
+    assert.equal(program.sameChain(before, current), false);
+    assert.equal(program.firstChange(before, current), 1);
+    assert.equal(program.sameChain(before, [...before].reverse()), false);
+    assert.equal(program.sameChain(before, before.slice(0, 2)), false);
+    assert.equal(program.firstChange(before, before.slice(0, 2)), 1);
+    assert.equal(program.firstChange(before, [...before, wait(50)]), 3);
+});
+
+test("reimport checks the edited course definition and preserves both versions", () => {
+    const groups = window.RobanCourseGroups;
+    const template = groups.sections.flatMap(s => s.entries).find(g => g.name === "抱箱子");
+    const p = {modules: [], actions: []};
+    const nextId = () => "m" + p.modules.length;
+    groups.include(p.modules, template, nextId);
+    const imported = {...template, courseId: "track_file", source: "抱箱子.tact"};
+    assert.deepEqual(groups.importGroup(p, imported, nextId), {id: "m0", added: false});
+    p.modules[0].nodes[2].params.points["22"][0] = 8.5;
+    assert.deepEqual(groups.importGroup(p, imported, nextId), {id: "m1", added: true});
+    assert.deepEqual(groups.importGroup(p, imported, nextId), {id: "m1", added: false});
+    assert.equal(groups.include(p.modules, template, nextId), "m0");
+    assert.deepEqual(p.modules.map(m => m.nodes[2].params.points["22"][0]), [8.5, 0]);
+});
+
+test("a bound step keeps editable source outside the executable parameters", () => {
+    const saved = {name: "log_arrival", source: "# user annotation\ndef log_arrival():\n    pass\n", origin: "lesson.py"};
+    const ref = window.RobanSources.entries.find(item => item.name.includes("oh yeah")).id;
+    const p = project(draft([call("lesson")]));
+    window.RobanCourseGroups.include(p.modules, {name: "课堂", courseId: "lesson", steps: [
+        step("source_module", {ref})
+    ]}, () => "lesson");
+    const original = core.compile(p).code;
+    const node = p.modules[0].nodes[1];
+    node.sourceDraft = saved;
+    assert.equal(core.compile(JSON.parse(JSON.stringify(p))).code, original);
+    assert.doesNotMatch(runner(p).code, /user annotation|log_arrival/);
+    node.params.source = saved.source;
+    assert.throws(() => core.compile(p), /只能指定/);
+    delete node.params.source;
+    node.sourceDraft = {ref};
+    assert.throws(() => core.compile(p), /源码占位/);
+    node.params = saved;
+    delete node.sourceDraft;
+    assert.deepEqual(core.compile(p, {allowUnresolved: true}).unresolved, ["log_arrival"]);
+    assert.throws(() => core.compile(p), /未选择执行函数/);
+});
+
+test("a keyframe conflict reports the pair's position including earlier music and waits", () => {
+    const p = project(draft([call("dance")]));
+    const frame = time_ms => step("track_keyframe", {time_ms, points: {22: [0, [0, 0], [0, 0]]}});
+    const steps = [wait(20), step("course_music", {file: "intro.wav", delay_ms: 500}),
+        frame(44440), frame(46100), frame(46070)];
+    window.RobanCourseGroups.include(p.modules, {courseId: "dance", name: "舞蹈", steps}, () => "dance");
+    assert.throws(() => core.compile(p), error => error.frameIndex === 4 && /4、5/.test(error.message));
+    p.modules[0].nodes[4].params.time_ms = 45500;
+    assert.doesNotThrow(() => core.compile(p));
 });
 
 test("the inspector rejects undefined variables and invalid literal durations before deployment", () => {

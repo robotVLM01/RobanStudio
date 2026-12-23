@@ -7,10 +7,11 @@
     };
     const activeStates = new Set(["uploading", "running", "stopping", "unknown"]);
 
-    function mount({getProject, getProgram, setExecuting}) {
+    function mount({getProject, getProgram, prepareRun, setExecuting}) {
         const el = name => document.getElementById("robot-" + name);
         const offline = location.protocol === "file:";
         const dialog = el("dialog");
+        const stops = [el("stop"), el("dialog-stop")];
         const host = el("host"), user = el("user"), port = el("port"), password = el("password");
         let status = null, pending = "", available = false, actionError = "", requestId = 0;
         let projectRef = null, projectHash = null, pollTimer;
@@ -37,6 +38,7 @@
             } else {
                 title = labels[state] || "状态未知";
                 if (state === "idle" && !status.connected) title = "未连接";
+                if (state === "failed" && !status.connected) title = "连接失败";
                 const node = nodeId && getProject().nodes.find(n => n.id === nodeId);
                 if (node) {
                     let name;
@@ -44,10 +46,11 @@
                         name = getProject().actions.find(a => a.id === node.params.action_id)?.name;
                     if (node.type === "call_module")
                         name = getProject().modules?.find(m => m.id === node.params.module_id)?.name;
-                    detail = (name || ({move_joint: "关节转到", pose: "同步姿态", wait: "等待"}[node.type]) || node.type) + " · " + nodeId;
-                } else if (active && status.projectHash && projectHash && !sameProject) {
-                    detail = "运行的是另一份工程快照";
-                } else if (state === "unknown" || state === "failed") {
+                    const types = {move_joint: "关节转到", pose: "同步姿态", wait: "等待", repeat: "循环", if_bool: "如果…否则"};
+                    detail = (name || types[node.type] || node.type) + " · " + nodeId;
+                } else if (state === "unknown") {
+                    detail = "连接中断，请在连接设置中重新连接，确认任务状态";
+                } else if (state === "failed") {
                     detail = status.message || "";
                 } else {
                     detail = status.target || "";
@@ -57,8 +60,10 @@
             if (pending === "run") title = "正在提交";
             if (pending === "stop") title = "正在请求停止";
             display(el("state"), title);
-            display(el("detail"), actionError || detail);
-            el("detail").title = actionError || detail;
+            const message = state === "unknown" || !available ? detail : actionError || detail;
+            display(el("detail"), message);
+            el("detail").title = message;
+            display(el("snapshot"), active && status.projectHash && projectHash && !sameProject ? "画布已更改，与提交版本不同" : "");
             el("state").dataset.state = offline || !available ? "offline" : state === "idle" && !status?.connected ? "disconnected" : state;
             el("settings").setAttribute("aria-label", "经典 Roban，" + title + "，打开机器人连接设置");
             const needsHelp = offline || !available;
@@ -68,16 +73,19 @@
             const canConnect = available && !pending && (!active || state === "unknown") && state !== "connecting";
             el("connect").disabled = !canConnect;
             display(el("connect"), status?.connected || state === "unknown" ? "重新连接" : "连接机器人");
-            display(el("connection-status"), actionError || [status?.target, status?.message].filter(Boolean).join(" · "));
+            display(el("connection-status"), [status?.target, status?.message, actionError].filter(Boolean).join(" · "));
             const log = Array.isArray(status?.logs) ? status.logs.join("\n") : "";
             el("log").hidden = !log;
             display(el("log-lines"), log);
             const program = getProgram();
             el("run").disabled = !available || !status?.connected || !!pending || active || state === "connecting" || !(program?.ordered.length > 1) || !!program?.unresolved?.length;
             el("run").title = program?.unresolved?.length ? "未选择执行函数：" + program.unresolved.join("、") : status?.target ? "在 " + status.target + " 上运行当前主程序" : "先连接机器人";
-            el("stop").disabled = !available || !!pending || !status?.runId || !["uploading", "running", "unknown"].includes(state);
-            el("stop").title = "停止当前机器人任务";
-            el("stop").hidden = !active && !pending;
+            for (const stop of stops) {
+                stop.disabled = !available || !!pending || !status?.runId || !["uploading", "running", "unknown"].includes(state);
+                stop.title = "停止当前机器人任务";
+                stop.hidden = !active && pending !== "run";
+            }
+            display(el("dialog-stop"), pending === "stop" || state === "stopping" ? "正在停止…" : "停止当前任务");
         }
 
         function projectChanged() {
@@ -169,11 +177,10 @@
         };
         el("run").onclick = () => {
             if (el("run").disabled) return;
-            const {detached} = getProgram();
-            if (detached.length && !window.confirm("有 " + detached.length + " 个积木未接入主程序。只运行已连接的部分？")) return;
-            command("run", {project: getProject()});
+            const project = prepareRun();
+            if (project) command("run", {project});
         };
-        el("stop").onclick = () => { if (!el("stop").disabled) command("stop", {runId: status.runId}); };
+        for (const stop of stops) stop.onclick = () => { if (!stop.disabled) command("stop", {runId: status.runId}); };
         if (!offline) schedule(0);
         return {projectChanged};
     }

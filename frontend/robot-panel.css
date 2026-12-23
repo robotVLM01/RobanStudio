@@ -1,5 +1,5 @@
 .robot-bar { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
-.robot-bar button, #robot-connect, #robot-close {
+.robot-bar button, #robot-connect, #robot-close, #robot-dialog-stop {
     min-height: 32px; padding: 4px 10px; background: var(--panel); color: var(--ink);
     border: 1px solid var(--border); border-radius: 7px; font-size: .8125rem; line-height: 1.4; white-space: nowrap;
 }
@@ -9,7 +9,8 @@
 #robot-settings { gap: 7px; padding-inline: 6px; border-color: transparent; }
 #robot-settings > svg:last-child { width: 14px; color: var(--sub); }
 #robot-detail { min-width: 0; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; }
-#robot-detail:empty { display: none; }
+#robot-detail:empty, #robot-snapshot:empty { display: none; }
+#robot-dialog-stop { color: var(--danger); border-color: currentColor; }
 #robot-state { display: inline-flex; align-items: center; gap: 6px; font-size: .75rem; font-weight: 450; color: var(--sub); }
 #robot-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .8; }
 #robot-state:is([data-state=idle], [data-state=running], [data-state=completed]) { color: var(--success); }

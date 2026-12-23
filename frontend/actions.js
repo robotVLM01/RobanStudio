@@ -121,6 +121,7 @@
         name.value = draft.name;
         name.addEventListener("input", () => { draft.name = name.value; updateError(); });
         const nameRow = element("div", "ra-name-row");
+        if (options.scope) nameRow.append(options.scope.control);
         nameRow.append(label(itemName + "名称", name));
         const layout = element("div", "ra-layout");
         const tracks = element("aside", "ra-tracks");

@@ -2,7 +2,7 @@
     "use strict";
 
     const types = {call_action: "调用动作", wait: "等待", move_joint: "关节转到", pose: "同步姿态"};
-    const nestedTypes = {call_module: "调用模块", if_bool: "感知条件", repeat: "重复模块"};
+    const nestedTypes = {call_module: "调用模块", if_bool: "如果…否则", repeat: "循环"};
     const stepTypes = {...types, sdk_pose: "全身姿态帧", track_keyframe: "轨迹关键帧", course_music: "同步配乐", source_module: "模块"};
     const jointIds = Array.from({length: 22}, (_, index) => index + 1);
     const core = window.RobanCore;
@@ -19,22 +19,45 @@
         document.body.append(el);
         return el;
     }
+    function kindLabel(module) {
+        return module.kind === "python" ? "MyBlock" : module.courseId ? "动作组" : "积木组合";
+    }
     function basicStepText(step, actions, modules = []) {
         const p = step.params;
-        const name = id => modules.find(m => m.id === id)?.name || "跳过";
+        const name = id => {
+            const item = modules.find(m => m.id === id);
+            return item ? window.RobanControls.resourceName(modules, item) : "跳过";
+        };
         if (step.type === "call_module") return name(p.module_id);
-        if (step.type === "repeat") return name(p.module_id) + " × " + p.count;
-        if (step.type === "if_bool") return (p.topic || name(p.condition_id)) + " · 连续 " + (p.consecutive ?? 1) +
-            " 次 / 最多 " + (p.samples ?? 1) + " 次 → " + name(p.module_id) + " / " + name(p.else_module_id);
-        if (step.type === "call_action") return actions.find(a => a.id === p.action_id)?.name || "";
+        function sequence(key) {
+            const items = core.branchSteps(step, key);
+            if (!items.length) return "跳过";
+            return items.map(item => {
+                const detail = basicStepText(item, actions, modules);
+                if (item.type === "repeat") return "循环（" + detail + "）";
+                if (item.type === "if_bool") return "如果（" + detail + "）";
+                return item.type === "wait" ? "等待 " + detail : detail;
+            }).join(" → ");
+        }
+        if (step.type === "repeat") return p.count + " 次 · " + sequence("body");
+        if (step.type === "if_bool") {
+            const {source, test, sampling} = window.RobanControls.conditionParts(p, modules);
+            return [source + " " + test, sampling, "满足时 " + sequence("body"), "否则 " + sequence("otherwise")]
+                .filter(Boolean).join(" · ");
+        }
+        if (step.type === "call_action") {
+            const action = actions.find(a => a.id === p.action_id);
+            return action ? window.RobanControls.resourceName(actions, action) : "";
+        }
         if (step.type === "pose") return p.targets.length + " 个关节 · " + p.duration_ms + " ms";
         if (step.type === "move_joint") return core.jointName(p.joint_id) + " · " + p.target_deg + "° · " + p.duration_ms + " ms";
         return p.duration_ms + " ms";
     }
 
-    function chooseRange({ordered, selected, actions, onChoose}) {
-        const list = ordered.slice(1);
-        const titles = list.map(node => types[node.type] || "");
+    function chooseRange({ordered, selected, actions, modules, onChoose}) {
+        const list = ordered;
+        const labels = {...types, ...nestedTypes};
+        const titles = list.map(node => labels[node.type] ? labels[node.type] + " · " + basicStepText(node, actions, modules) : "");
         const options = titles.flatMap((title, i) => title ? [[String(i), (i + 1) + ". " + title]] : []);
         if (!options.length) return;
         const el = dialog("封装画布片段");
@@ -51,7 +74,7 @@
             preview.start = start + 1;
             preview.replaceChildren(...list.slice(start, end + 1).map(node => {
                 const item = element("li");
-                item.append(element("strong", "", types[node.type]), element("span", "", basicStepText(node, actions)));
+                item.append(element("strong", "", labels[node.type]), element("span", "", basicStepText(node, actions, modules)));
                 return item;
             }));
         }
@@ -82,8 +105,9 @@
         el.showModal();
     }
 
-    function open({id, original, steps: initial, capture, actionOptions, modules = [], uid, onSave}) {
+    function open({id, original, scope, steps: initial, capture, actionOptions, modules = [], uid, onSave}) {
         const choices = modules.filter(m => m.id !== id);
+        const firstCall = choices.find(m => !core.isCondition(m));
         const pythonModules = choices.filter(m => m.kind === "python");
         const title = original?.courseId ? "编辑动作组" : original ? "编辑积木组合" : capture ? "封装积木组合" : "新建积木组合";
         const el = dialog(title);
@@ -98,6 +122,7 @@
         description.value = original?.description ?? "";
         description.placeholder = "这个组合完成什么动作？";
         const header = element("div", "module-metadata");
+        if (scope) header.append(scope.control);
         header.append(field("模块名称", name), field("说明（选填）", description));
 
         if (original?.courseId && original.source) {
@@ -115,7 +140,6 @@
             originalFile.append(element("summary", "", "查看原始文件"), pre);
             header.append(originalFile);
         }
-        const sourceDrafts = new WeakMap();
         const pythonById = new Map(pythonModules.map(module => [module.id, module]));
         function binding(p) {
             if (p.ref) return window.RobanSources?.get(p.ref);
@@ -137,7 +161,7 @@
         name.addEventListener("input", updateSave);
 
         const pageSize = 24;
-        let page = 0;
+        let page = 0, lastFrame = null;
         const expanded = new Set();
         const navigation = element("nav", "module-range");
         navigation.setAttribute("aria-label", "动作组步骤分页");
@@ -156,8 +180,11 @@
             return {...original, id, name: draftName, description: description.value.trim(), nodes, edges};
         }
 
-        function defaults(type, index) {
+        function defaults(type, index, loopCount) {
             switch (type) {
+                case "call_module": return {module_id: firstCall.id};
+                case "repeat":
+                case "if_bool": return window.RobanFlow.defaults(type, loopCount);
                 case "call_action": return {action_id: actionOptions[0]?.id ?? ""};
                 case "move_joint": return {joint_id: 22, target_deg: 0, duration_ms: 800};
                 case "pose": return {targets: [{joint_id: 21, target_deg: 0}, {joint_id: 22, target_deg: 0}], duration_ms: 800};
@@ -172,11 +199,12 @@
                 default: return {duration_ms: 500};
             }
         }
-        function insert(index) {
-            const step = {id: uid("step"), type: "wait", params: defaults("wait", index)};
-            steps.splice(index, 0, step);
+        function insert(index, sequence = steps, refresh = showStep) {
+            const step = {type: "wait", params: defaults("wait", index)};
+            if (sequence === steps) step.id = uid("step");
+            sequence.splice(index, 0, step);
             expanded.add(step);
-            showStep(index);
+            refresh(index);
         }
 
         function stepText(step) {
@@ -218,15 +246,24 @@
             if (bound && !implementation) picker.add(new Option("原执行函数已不可用", selected));
             picker.value = selected;
             picker.onchange = () => {
-                if (!bound) sourceDrafts.set(step, p);
-                if (picker.value.startsWith("course:")) step.params = {ref: picker.value.slice(7)};
-                else if (picker.value.startsWith("project:")) step.params = {module_id: picker.value.slice(8)};
-                else step.params = sourceDrafts.get(step) || (implementation ? {
-                    name: implementation.name, origin: implementation.origin, entry: implementation.entry, source: implementation.source
-                } : defaults("source_module"));
+                // The executable reference and the editable source have different lifetimes.
+                if (picker.value) {
+                    if (!bound) step.sourceDraft = p;
+                    step.params = picker.value.startsWith("course:")
+                        ? {ref: picker.value.slice(7)} : {module_id: picker.value.slice(8)};
+                } else {
+                    step.params = step.sourceDraft || (implementation ? {
+                        name: implementation.name, origin: implementation.origin, entry: implementation.entry, source: implementation.source
+                    } : defaults("source_module"));
+                    delete step.sourceDraft;
+                }
                 rebuild(".module-source select");
             };
             panel.append(field("模块实现", picker));
+            if (bound && step.sourceDraft) {
+                panel.append(element("p", "field-note", "运行时使用所选实现。选择「未选择执行函数」可恢复「" +
+                    step.sourceDraft.name + "」的源码。"));
+            }
             if (bound && !implementation) {
                 panel.append(element("p", "field-note", "原执行函数已不可用。请在「模块实现」重新选择课程函数或工程 MyBlock。"));
                 body.append(panel);
@@ -266,7 +303,7 @@
             body.append(panel);
         }
 
-        function editParams(body, step, update, rebuild) {
+        function editParams(body, step, update, rebuild, loopCount) {
             const p = step.params;
             function numeric(label, object, key, min, max, increment = "any") {
                 return numberField(label, object[key], min, max, increment, v => { object[key] = v; update(); });
@@ -301,7 +338,15 @@
                 body.append(group);
             }
             if (Object.hasOwn(nestedTypes, step.type)) {
-                body.append(flowFields(step, choices, change => { change(p); rebuild(); }));
+                body.append(flowFields(step, choices, change => { change(p); rebuild(); }, {
+                    loopCount,
+                    bind(input, assign) {
+                        input.oninput = () => {
+                            assign(p, input.type === "number" ? input.valueAsNumber : input.value);
+                            update();
+                        };
+                    }
+                }));
             } else if (step.type === "source_module") {
                 sourceEditor(body, step, update, rebuild);
             } else if (step.type === "sdk_pose") {
@@ -313,7 +358,10 @@
                 }
                 body.append(angles);
             } else if (step.type === "track_keyframe") {
-                body.append(numeric("关键帧时间（ms）", p, "time_ms", 0, undefined, 10));
+                const time = numeric("关键帧时间（ms）", p, "time_ms", 0, undefined, 10);
+                time.classList.add("frame-time");
+                time.addEventListener("input", () => { lastFrame = step; alert.textContent = ""; });
+                body.append(time);
                 const used = Object.keys(p.points).map(Number);
                 for (const id of used) {
                     const point = p.points[id];
@@ -352,7 +400,7 @@
             }
         }
 
-        function stepRow(step, i) {
+        function stepRow(step, i, {sequence = steps, refresh = showStep, parentUpdate, loopCount} = {}) {
             const row = element("details", "module-step");
             const summary = element("summary");
             const number = element("span", "module-step-number", String(i + 1));
@@ -364,40 +412,58 @@
                 kind.textContent = stepTypes[step.type] || nestedTypes[step.type];
                 description.textContent = stepText(step);
                 summary.setAttribute("aria-label", "第 " + (i + 1) + " 步，" + kind.textContent + "，" + description.textContent);
+                parentUpdate?.();
             }
             const editor = element("div", "module-step-editor");
             function rebuild(focusSelector) {
                 update();
                 editor.replaceChildren();
                 const line = element("div", "module-step-head");
-                const kinds = Object.entries(stepTypes).filter(([key]) => key !== "call_action" || actionOptions.length);
-                // Preserve embedded steps from Agent drafts in the original step editor.
-                if (nestedTypes[step.type]) kinds.push([step.type, nestedTypes[step.type]]);
+                const kinds = Object.entries({...(sequence === steps ? stepTypes : types), ...nestedTypes})
+                    .filter(([key]) => (key !== "call_action" || actionOptions.length) &&
+                        (key !== "call_module" || firstCall || step.type === key));
                 const type = select(kinds, step.type, value => {
                     step.type = value;
-                    step.params = defaults(value, i);
+                    delete step.sourceDraft;
+                    step.params = defaults(value, i, loopCount);
                     rebuild(".module-step-head select");
                 });
                 type.setAttribute("aria-label", "第 " + (i + 1) + " 步类型");
                 function move(to) {
-                    [steps[to], steps[i]] = [steps[i], steps[to]];
-                    showStep(to);
+                    [sequence[to], sequence[i]] = [sequence[i], sequence[to]];
+                    refresh(to);
                 }
                 const up = button("↑", () => move(i - 1));
                 const down = button("↓", () => move(i + 1));
                 up.disabled = i === 0;
-                down.disabled = i + 1 === steps.length;
+                down.disabled = i + 1 === sequence.length;
                 up.setAttribute("aria-label", "上移第 " + (i + 1) + " 步");
                 down.setAttribute("aria-label", "下移第 " + (i + 1) + " 步");
-                line.append(type, up, down, button("在下方插入", () => insert(i + 1)),
+                line.append(type, up, down, button("在下方插入", () => insert(i + 1, sequence, refresh)),
                     button("移除步骤", () => {
                         expanded.delete(step);
-                        steps.splice(i, 1);
-                        showStep(Math.min(i, steps.length - 1));
+                        sequence.splice(i, 1);
+                        refresh(Math.min(i, sequence.length - 1));
                     }));
                 const body = element("div", "module-params");
-                editParams(body, step, update, rebuild);
+                editParams(body, step, update, rebuild, loopCount);
                 editor.append(line, body);
+                for (const key of core.branchKeys(step.type)) {
+                    const items = step.params[key];
+                    if (!items) continue; // Single module references have their own picker.
+                    const section = element("section", "module-steps module-branch");
+                    const head = element("div", "module-sequence-head");
+                    const label = core.branchName(step.type, key);
+                    function redraw() {
+                        update();
+                        const options = {sequence: items, refresh: redraw, parentUpdate: update,
+                            loopCount: step.type === "repeat" ? step.params.count : loopCount};
+                        section.replaceChildren(head, ...items.map((child, index) => stepRow(child, index, options)));
+                    }
+                    head.append(element("strong", "", label), button("＋ 添加步骤", () => insert(items.length, items, redraw)));
+                    redraw();
+                    editor.append(section);
+                }
                 if (focusSelector) editor.querySelector(focusSelector)?.focus();
             }
             row.addEventListener("toggle", () => {
@@ -420,6 +486,23 @@
             draw();
             const row = stepList.children[index % pageSize];
             (row?.querySelector("summary") || add).focus();
+            return row;
+        }
+        function locateFrame(index) {
+            // Either side of the conflicting pair may have been edited.
+            if (steps[index - 1] === lastFrame) index--;
+            const limits = [];
+            if (steps[index - 1]?.type === "track_keyframe") limits.push("晚于 " + steps[index - 1].params.time_ms + " ms");
+            if (steps[index + 1]?.type === "track_keyframe") limits.push("早于 " + steps[index + 1].params.time_ms + " ms");
+            alert.textContent = "第 " + (index + 1) + " 步必须" + limits.join("，") +
+                "。当前 " + steps[index].params.time_ms + " ms。";
+            const row = showStep(index);
+            row.addEventListener("toggle", () => {
+                const input = row.querySelector(".frame-time input");
+                input?.focus();
+                input?.scrollIntoView({block: "center"});
+            }, {once: true});
+            row.open = true;
         }
         function draw() {
             count.textContent = "执行步骤 · " + steps.length;
@@ -451,7 +534,10 @@
             event.preventDefault();
             if (!steps.length) { alert.textContent = "请至少添加一个步骤。"; return; }
             try { onSave(definition(name.value.trim(), steps)); el.close(); }
-            catch (err) { alert.textContent = err.message; }
+            catch (err) {
+                if (Number.isInteger(err.frameIndex)) locateFrame(err.frameIndex);
+                else alert.textContent = err.message;
+            }
         };
         el.append(form);
         draw();
@@ -459,5 +545,5 @@
         name.focus();
     }
 
-    window.RobanModules = {chooseRange, open, basicStepText};
+    window.RobanModules = {chooseRange, open, kindLabel, basicStepText};
 })();

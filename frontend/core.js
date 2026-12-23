@@ -109,11 +109,60 @@
         }
     }
 
-    function moduleReferences(node) {
+    const comparisons = Object.freeze({"<": "小于", "<=": "小于等于", ">": "大于", ">=": "大于等于"});
+    const iterationComparisons = Object.freeze({"==": "等于", "!=": "不等于", ...comparisons});
+    // Leave room for the surrounding try/with and the shutdown check on Python 2.
+    const maxFlowDepth = 16;
+
+    function branchKeys(type) {
+        if (type === "repeat") return ["body"];
+        if (type === "if_bool") return ["body", "otherwise"];
+        return [];
+    }
+
+    function branchName(type, key) {
+        return type === "repeat" ? "循环内" : key === "body" ? "满足时" : "否则";
+    }
+
+    // Older readers ignore unfamiliar parameters. Mark extended flows so an
+    // older compiler will reject the file instead of silently omitting steps.
+    function projectVersion(project) {
+        const extended = ({type, params: p}) => (type === "repeat" && p.body !== undefined) ||
+            (type === "if_bool" && (p.body !== undefined || p.otherwise !== undefined ||
+                p.operator !== undefined || p.expected === false));
+        return project.version === 2 || project.nodes.some(extended) ||
+            project.modules?.some(m => m.nodes?.some(extended)) ? 2 : 1;
+    }
+
+    // A legacy branch is a single call. Expose the same sequence to the editor
+    // without rewriting an opened project or copying a shared definition.
+    function branchSteps({type, params: p}, key) {
+        if (p[key]) return p[key];
+        const module_id = key === "body" ? p.module_id : p.else_module_id;
+        if (module_id == null) return [];
+        const params = {module_id};
+        if (type === "repeat" && p.args) params.args = p.args;
+        return [{type: "call_module", params}];
+    }
+
+    function* walkSteps(steps) {
+        for (const step of steps) {
+            yield step;
+            for (const key of branchKeys(step.type)) {
+                if (step.params[key]) yield* walkSteps(step.params[key]);
+            }
+        }
+    }
+
+    function directReferences(node) {
         const {module_id, else_module_id, condition_id} = node.params;
         if (node.type === "if_bool") return [condition_id, module_id, else_module_id].filter(id => id != null);
         if (["repeat", "call_module", "source_module"].includes(node.type) && module_id != null) return [module_id];
         return [];
+    }
+
+    function moduleReferences(node) {
+        return Array.from(walkSteps([node])).flatMap(directReferences);
     }
 
     function isCondition(module) {
@@ -147,13 +196,72 @@
         }
     }
 
-    function checkParams(node, actionIds, modules, internal) {
+    function checkSource(source, label) {
+        requireValue(record(source) && nonemptyString(source.name) && nonemptyString(source.source) &&
+            source.source.length <= 262144 &&
+            Object.keys(source).every(k => ["name", "source", "origin", "entry"].includes(k)) &&
+            (source.origin === undefined || typeof source.origin === "string") &&
+            (source.entry === undefined || typeof source.entry === "string"),
+            label + "需要源码占位的名称和不超过 262144 字符的源代码");
+    }
+
+    function checkCondition(p, modules, label, inLoop) {
+        if (p.operand !== undefined) {
+            requireValue(p.operand === "iteration", label + "的判断来源无效");
+            requireValue(inLoop, "「当前轮次」只能在循环内判断，请先更换判断来源");
+            requireValue(p.topic === undefined && p.timeout_ms === undefined && p.condition_id == null &&
+                p.expected === undefined && p.samples === undefined && p.consecutive === undefined,
+                label + "的轮次判断不能同时读取其他信号或连续采样");
+            requireValue(typeof p.operator === "string" && Object.hasOwn(iterationComparisons, p.operator) &&
+                Number.isInteger(p.threshold) && p.threshold >= 1 && p.threshold <= 10000,
+                label + "需要有效的比较方式，轮次为 1 至 10000 的整数");
+            return;
+        }
+        const {samples = 1, consecutive = 1} = p;
+        requireValue(Number.isInteger(samples) && Number.isInteger(consecutive)
+            && 1 <= consecutive && consecutive <= samples && samples <= 1000,
+            label + "的连续命中次数与采样上限须满足 1 ≤ 连续命中 ≤ 采样上限 ≤ 1000");
+        if (p.operator !== undefined || p.threshold !== undefined) {
+            requireValue(p.condition_id == null && p.expected === undefined &&
+                typeof p.operator === "string" && Object.hasOwn(comparisons, p.operator) &&
+                Number.isFinite(p.threshold), label + "的数值判断需要有效的比较符和有限阈值");
+        } else {
+            requireValue(p.expected === undefined || typeof p.expected === "boolean", label + "的预期结果需要真或假");
+        }
+        if (p.condition_id != null) {
+            requireValue(isCondition(modules.get(p.condition_id)), label + "需要只返回判断结果、不调用运动或等待的 Python 模块");
+            requireValue(p.topic === undefined && p.timeout_ms === undefined, label + "只能选择一种条件来源");
+        } else {
+            requireValue(typeof p.topic === "string" && p.topic === p.topic.trim() &&
+                /^\/?[A-Za-z][A-Za-z0-9_]*(?:\/[A-Za-z][A-Za-z0-9_]*)*$/.test(p.topic),
+                "ROS 话题名称无效。每段须以字母开头，只能含字母、数字和下划线，例如 /sensor_ready");
+            checkDuration(p.timeout_ms, false, label + "的感知超时");
+        }
+    }
+
+    function checkParams(node, actionIds, modules, internal, context = {}) {
+        const {depth = 0, label = "积木「" + node.id + "」", inLoop = false} = context;
         const p = node.params;
-        const label = "积木「" + node.id + "」";
         requireValue(record(p), label + "缺少参数对象");
+        const keys = branchKeys(node.type);
+        if (keys.length) requireValue(depth < maxFlowDepth, "循环和条件最多内嵌 " + maxFlowDepth + " 层");
+        for (const key of ["body", "otherwise"]) {
+            if (p[key] === undefined) continue;
+            const ref = key === "body" ? p.module_id : p.else_module_id;
+            requireValue(keys.includes(key) && Array.isArray(p[key]) && ref == null,
+                label + "的同一区域只能使用步骤列表或模块引用");
+            const branch = branchName(node.type, key);
+            p[key].forEach((step, i) => {
+                const location = label + " / " + branch + "第 " + (i + 1) + " 步";
+                requireValue(record(step) && step.type !== "start", location + "需要可执行的积木");
+                checkParams(step, actionIds, modules, false, {
+                    depth: depth + 1, label: location, inLoop: inLoop || node.type === "repeat"
+                });
+            });
+        }
         if (node.type === "call_module" || node.type === "repeat" || node.type === "if_bool") {
             requireValue(modules, "程序模块内部不能再调用未提供的模块");
-            requireValue(moduleReferences(node).every(id => modules.has(id)), label + "引用的程序模块不存在");
+            requireValue(directReferences(node).every(id => modules.has(id)), label + "引用的程序模块不存在");
             checkArguments(p.args, modules.get(node.type === "if_bool" ? p.condition_id : p.module_id), label);
         }
         switch (node.type) {
@@ -203,12 +311,9 @@
                 if (Object.hasOwn(p, "ref") || Object.hasOwn(p, "module_id")) {
                     requireValue(fields.length === 1 && nonemptyString(p[fields[0]]),
                         label + "只能指定一个课程函数或 MyBlock");
+                    if (node.sourceDraft !== undefined) checkSource(node.sourceDraft, label);
                 } else {
-                    requireValue(nonemptyString(p.name) && nonemptyString(p.source) && p.source.length <= 262144 &&
-                        fields.every(k => ["name", "source", "origin", "entry"].includes(k)) &&
-                        (p.origin === undefined || typeof p.origin === "string") &&
-                        (p.entry === undefined || typeof p.entry === "string"),
-                        label + "需要源码占位的名称和不超过 262144 字符的源代码");
+                    checkSource(p, label);
                 }
                 break;
             }
@@ -227,22 +332,9 @@
                 requireValue(Number.isSafeInteger(p.count) && p.count >= 1 && p.count <= 10000,
                     label + "的重复次数必须是 1 至 10000 的整数");
                 break;
-            case "if_bool": {
-                const {samples = 1, consecutive = 1} = p;
-                requireValue(Number.isInteger(samples) && Number.isInteger(consecutive)
-                    && 1 <= consecutive && consecutive <= samples && samples <= 1000,
-                    label + "的连续命中次数与采样上限须满足 1 ≤ 连续命中 ≤ 采样上限 ≤ 1000");
-                if (p.condition_id != null) {
-                    requireValue(isCondition(modules.get(p.condition_id)), label + "需要只返回判断结果、不调用运动或等待的 Python 模块");
-                    requireValue(p.topic === undefined && p.timeout_ms === undefined, label + "只能选择一种条件来源");
-                } else {
-                    requireValue(typeof p.topic === "string" && p.topic === p.topic.trim() &&
-                        /^\/?[A-Za-z][A-Za-z0-9_]*(?:\/[A-Za-z][A-Za-z0-9_]*)*$/.test(p.topic),
-                        label + "需要有效的 ROS Bool 话题名称");
-                    checkDuration(p.timeout_ms, false, label + "的感知超时");
-                }
+            case "if_bool":
+                checkCondition(p, modules, label, inLoop);
                 break;
-            }
             case "call_module":
                 requireValue(modules.has(p.module_id), label + "引用的程序模块不存在");
                 break;
@@ -319,10 +411,13 @@
                 steps.push({type: "course_poses", params: {sequence, music}});
             } else {
                 const tracks = Object.create(null);
-                let previous = -1;
-                for (const {time_ms, points} of sequence) {
-                    requireValue(time_ms > previous, "一段轨迹内的关键帧时间必须严格递增");
-                    previous = time_ms;
+                for (const [index, {time_ms, points}] of sequence.entries()) {
+                    if (index && time_ms <= sequence[index - 1].time_ms) {
+                        const step = start + index;
+                        const error = new Error("第 " + step + "、" + (step + 1) + " 步的关键帧时间必须严格递增");
+                        error.frameIndex = step;
+                        throw error;
+                    }
                     for (const [id, [angle, left, right]] of Object.entries(points)) {
                         if (!tracks[id]) tracks[id] = [];
                         tracks[id].push([[time_ms, angle], left, right]);
@@ -365,7 +460,7 @@
     }
 
     function inspectGraph(project) {
-        requireValue(record(project) && project.version === 1, "需要版本为 1 的 RobanStudio 工程");
+        requireValue(record(project) && [1, 2].includes(project.version), "需要版本为 1 或 2 的 RobanStudio 工程");
         requireValue(project.name === undefined || typeof project.name === "string", "工程名称必须是文本");
         const actions = project.actions === undefined ? [] : project.actions;
         requireValue(Array.isArray(actions), "动作库必须是列表");
@@ -473,7 +568,7 @@
         return "{" + Object.entries(args).map(([key, value]) => pythonString(key) + ": " + literal(value)).join(", ") + "}";
     }
 
-    const conditionRuntime = `def confirmed(read, consecutive, samples):
+    const conditionRuntime = `def confirmed(read, consecutive, samples, expected=True):
     hits = 0
     for _ in range(samples):
         if rospy.is_shutdown():
@@ -481,10 +576,37 @@
         value = read()
         if type(value) is not bool:
             raise TypeError('A condition must return True or False')
-        hits = hits + 1 if value else 0
+        hits = hits + 1 if value is expected else 0
         if hits >= consecutive:
             return True
     return False`;
+
+    const numberRuntime = `def read_number(topic, timeout):
+    import math
+    value = rospy.wait_for_message(topic, Float32, timeout=timeout).data
+    if math.isnan(value) or math.isinf(value):
+        raise ValueError('Invalid Float32 message on %s' % topic)
+    return value`;
+
+    function needsConfirmation(p) {
+        return p.condition_id || p.samples > 1 || p.expected === false;
+    }
+
+    function conditionExpression(p, functions, loopDepth) {
+        if (p.operand === "iteration") return "turn_" + loopDepth + " " + p.operator + " " + p.threshold;
+        const timeout = p.timeout_ms + " / 1000.0";
+        let test;
+        if (p.condition_id) {
+            test = functions.get(p.condition_id).symbol + "(" + pythonArgs(p.args) + ")";
+        } else if (p.operator) {
+            test = "read_number(" + pythonString(p.topic) + ", " + timeout + ") " + p.operator + " " + p.threshold;
+        } else {
+            test = "rospy.wait_for_message(" + pythonString(p.topic) + " , Bool , timeout = " + timeout + ").data";
+        }
+        if (!needsConfirmation(p)) return test;
+        const expected = p.expected === false ? ", expected=False" : "";
+        return "confirmed(lambda: " + test + ", " + (p.consecutive ?? 1) + ", " + (p.samples ?? 1) + expected + ")";
+    }
 
     const courseMusicRuntime = `from contextlib import contextmanager
 
@@ -560,7 +682,7 @@ def course_audio(cues):
     function compile(project, {reportProgress = false, allowUnresolved = false} = {}) {
         const {ordered, detached, moduleChains} = inspectGraph(project);
         const usedModuleIds = dependencies(ordered, moduleChains);
-        const executable = ordered.concat(Array.from(usedModuleIds, id => moduleChains.get(id)).flat());
+        const executable = Array.from(walkSteps(ordered.concat(Array.from(usedModuleIds, id => moduleChains.get(id)).flat())));
         const sourceFunctions = new Map();
         const missing = new Set();
         for (const node of executable) {
@@ -597,7 +719,10 @@ def course_audio(cues):
         }
         lines.push("", "import rospy");
         const conditions = executable.filter(node => node.type === "if_bool");
-        if (conditions.some(n => !n.params.condition_id)) lines.push("from std_msgs.msg import Bool");
+        if (conditions.some(n => !n.params.condition_id && !n.params.operator)) lines.push("from std_msgs.msg import Bool");
+        const readsNumbers = conditions.some(n => n.params.topic && n.params.operator);
+        const usesTurns = conditions.some(n => n.params.operand === "iteration");
+        if (readsNumbers) lines.push("from std_msgs.msg import Float32");
         if (reportProgress) {
             lines.push("import signal", "import sys", "", "", "def report_node(index):",
                 "    sys.stdout.write('@@ROBAN {\"event\":\"node\",\"index\":%d}\\n' % index)",
@@ -708,7 +833,8 @@ def course_audio(cues):
         if (pythonModules.length) {
             lines.push("", "", window.RobanPython.guard, "", window.RobanPythonRobot.runtime(pythonMethods));
         }
-        if (conditions.some(n => n.params.condition_id || n.params.samples > 1)) lines.push("", "", conditionRuntime);
+        if (readsNumbers) lines.push("", "", numberRuntime);
+        if (conditions.some(n => needsConfirmation(n.params))) lines.push("", "", conditionRuntime);
         if (sourceFunctions.size) {
             // Each course function can have its own module globals. Preserve the
             // original name for recursion and isolate equal names across ROS files.
@@ -729,8 +855,13 @@ def course_audio(cues):
         const moduleFunctions = new Map(usedModules.map((m, index) => [
             m.id, {symbol: "module_" + (index + 1), name: commentText(m.name)}
         ]));
-        function writeBlock(node, indent) {
+        // Runtime helpers can span many lines. Main statements are emitted
+        // one line at a time, so offsets relative to def main() remain stable.
+        const flowLines = new Map();
+        let mainStart;
+        function writeBlock(node, indent, loopDepth = 0) {
             const p = node.params;
+            if (mainStart !== undefined && branchKeys(node.type).length) flowLines.set(node, lines.length - mainStart);
             if (node.type === "source_module") {
                 if (p.module_id !== undefined) {
                     const fn = moduleFunctions.get(p.module_id);
@@ -761,22 +892,22 @@ def course_audio(cues):
                 }
                 return;
             }
-            if (node.type === "repeat" || node.type === "if_bool") {
-                const call = (id, args) => id == null ? "pass" : moduleFunctions.get(id).symbol + "(" + pythonArgs(args) + ")";
-                if (node.type === "repeat") {
-                    lines.push(indent + "for _ in range(" + p.count + "):",
-                        indent + "    if rospy.is_shutdown():",
-                        indent + "        raise rospy.ROSInterruptException('ROS shutdown')",
-                        indent + "    " + call(p.module_id, p.args));
-                } else {
-                    let test = p.condition_id ? call(p.condition_id, p.args)
-                        : "rospy.wait_for_message(" + pythonString(p.topic) + " , Bool , timeout = " + p.timeout_ms + " / 1000.0).data";
-                    if (p.condition_id || p.samples > 1) {
-                        test = "confirmed(lambda: " + test + ", " + (p.consecutive ?? 1) + ", " + (p.samples ?? 1) + ")";
-                    }
-                    lines.push(indent + "if " + test + ":",
-                        indent + "    " + call(p.module_id));
-                    if (p.else_module_id != null) lines.push(indent + "else:", indent + "    " + call(p.else_module_id));
+            if (node.type === "repeat") {
+                const loop = usesTurns ? "for turn_" + (loopDepth + 1) + " in range(1, " + p.count + " + 1):" :
+                    "for _ in range(" + p.count + "):";
+                lines.push(indent + loop,
+                    indent + "    if rospy.is_shutdown():",
+                    indent + "        raise rospy.ROSInterruptException('ROS shutdown')");
+                writeBranch(branchSteps(node, "body"), indent, loopDepth + 1);
+                return;
+            }
+            if (node.type === "if_bool") {
+                lines.push(indent + "if " + conditionExpression(p, moduleFunctions, loopDepth) + ":");
+                writeBranch(branchSteps(node, "body"), indent, loopDepth);
+                const otherwise = branchSteps(node, "otherwise");
+                if (otherwise.length) {
+                    lines.push(indent + "else:");
+                    writeBranch(otherwise, indent, loopDepth);
                 }
                 return;
             }
@@ -795,6 +926,11 @@ def course_audio(cues):
                 const pairs = targets.map(target => target.joint_id + ": " + target.target_deg);
                 lines.push(indent + "move_to({" + pairs.join(" , ") + "} , " + p.duration_ms + ")");
             }
+        }
+
+        function writeBranch(steps, indent, loopDepth) {
+            if (!steps.length) lines.push(indent + "    pass");
+            for (const step of steps) writeBlock(step, indent + "    ", loopDepth);
         }
 
         for (const module of usedModules) {
@@ -818,6 +954,7 @@ def course_audio(cues):
             }
         }
 
+        mainStart = lines.length + 2;
         lines.push("", "", "def main():", reportProgress
             ? "    rospy.init_node('roban_studio' , anonymous = True , disable_signals = True)"
             : "    rospy.init_node('roban_studio' , anonymous = True)");
@@ -842,9 +979,10 @@ def course_audio(cues):
             : "        sys.exit(130)");
         else lines.push("    main()");
         lines.push("");
-        return {code: lines.join("\n"), ordered, detached, unresolved, usedModules};
+        return {code: lines.join("\n"), ordered, detached, unresolved, usedModules, flowLines};
     }
 
     window.RobanCore = Object.freeze({validateProject, validateModule, validateTrackStructure, timeIncreases,
+        comparisons, iterationComparisons, maxFlowDepth, projectVersion, branchKeys, branchName, branchSteps, walkSteps,
         compile, limits, jointName, moduleReferences, isCondition, inspectProgram, dependencies});
 })();

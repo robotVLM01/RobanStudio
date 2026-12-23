@@ -39,13 +39,20 @@
     stroke-linejoin: round;
 }
 .rg-wire { stroke: var(--wire); stroke-width: 2px; pointer-events: none; }
+.rg-bridge { fill: none; stroke: var(--canvas); stroke-width: 7px; pointer-events: none; }
 .rg-wire-hit { stroke: transparent; stroke-width: 15px; pointer-events: stroke; cursor: pointer; outline: none; }
-.rg-connection:hover .rg-wire, .rg-chosen .rg-wire { stroke: var(--accent); stroke-width: 3px; }
+.rg-connection:hover .rg-wire, .rg-wire-hit:focus-visible + .rg-wire, .rg-chosen .rg-wire { stroke: var(--accent); stroke-width: 3px; }
+.rg-viewport:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.rg-port:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .rg-lines marker path { fill: var(--wire); }
 .rg-lines marker[id^="rg-active-"] path { fill: var(--accent); }
-.rg-cut { cursor: pointer; pointer-events: all; outline: none; }
-.rg-cut circle { fill: var(--panel); stroke: var(--accent); stroke-width: 1.4px; }
-.rg-cut path { fill: none; stroke: var(--accent); stroke-linecap: round; stroke-width: 1.7px; }
+.rg-cut {
+    position: absolute; z-index: 5; top: 10px; left: 50%; transform: translateX(-50%);
+    padding: 6px 12px; border: 1px solid var(--accent); border-radius: 8px; box-shadow: var(--shadow);
+    color: var(--accent); background: var(--panel); font-size: .8125rem;
+    white-space: nowrap; max-width: 90%; text-overflow: ellipsis; overflow: hidden;
+}
+.rg-card.rg-endpoint { outline: 3px solid var(--accent); outline-offset: 2px; }
 .rg-draft { stroke: var(--accent); stroke-width: 2px; stroke-dasharray: 5 4; pointer-events: none; }
 .rg-card {
     --rg-color: var(--type-move);
@@ -67,7 +74,8 @@
 .rg-viewport .rg-card.rg-call_module { --rg-color: var(--type-module); --rg-tint: var(--tint-module); }
 .rg-card.rg-selected { z-index: 2; border-color: var(--rg-color); box-shadow: 0 0 0 1px var(--rg-color), 0 0 0 5px var(--rg-tint), 0 4px 10px #1e2d4e0e; }
 .rg-card:not(.rg-selected):hover { border-color: var(--rg-color); }
-.rg-card.rg-moving { z-index: 4; box-shadow: var(--shadow); }
+.rg-card.rg-moving { z-index: 4; box-shadow: var(--shadow); opacity: .7; }
+.rg-card.rg-moving, .rg-card.rg-moving * { pointer-events: none; }
 .rg-card-body {
     box-sizing: border-box;
     appearance: none;
@@ -145,7 +153,7 @@
     box-sizing: border-box;
     position: absolute;
     z-index: 3;
-    top: 42px;
+    top: var(--port-y, 42px);
     width: 28px;
     height: 28px;
     margin: 0;
@@ -177,6 +185,70 @@
     transform: translate(-50%, -50%) rotate(45deg);
     background: var(--rg-color);
 }
+.rg-card.rg-container { width: max-content; height: auto; }
+.rg-container > .rg-flow { width: calc(264px + var(--flow-depth) * 22px); }
+.rg-flow { background: color-mix(in srgb, var(--rg-tint) 35%, var(--panel)); border-radius: 9px; }
+.rg-flow.rg-repeat { --rg-color: var(--type-wait); --rg-tint: var(--tint-wait); }
+.rg-flow.rg-if_bool { --rg-color: var(--type-pose); --rg-tint: var(--tint-pose); }
+.rg-flow-head {
+    display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 6px 9px 6px 12px;
+    background: var(--rg-tint); border-radius: 9px 9px 0 0; color: var(--rg-color); cursor: grab;
+}
+.rg-flow-head:last-child { border-radius: inherit; }
+.rg-flow button { border: 0; background: transparent; border-radius: 6px; padding: 0; }
+.rg-flow-head :is(.rg-card-body, .rg-flow-nested) {
+    display: flex; width: auto; height: auto; align-items: center; gap: 7px; padding-block: 4px; cursor: grab;
+}
+.rg-flow .rg-flow-label { font-size: .925rem; font-weight: 680; color: var(--ink); }
+.rg-count {
+    font: 600 .938rem/1.4 var(--mono); width: 72px; padding: 2px 2px 2px 6px;
+    text-align: center; color: var(--ink); border: 1px solid var(--border); background: var(--panel); border-radius: 6px;
+}
+.rg-count:invalid { border-color: var(--danger); }
+.rg-flow-size { margin-left: auto; font-size: .75rem; font-variant-numeric: tabular-nums; }
+.rg-flow-fold { width: 26px; height: 26px; }
+.rg-flow-head .rg-flow-fold:nth-child(2) { margin-left: auto; }
+.rg-flow-fold::before {
+    content: ""; width: 7px; height: 7px; border: solid currentColor;
+    border-width: 0 1.6px 1.6px 0; transform: translateY(-2px) rotate(45deg);
+}
+.rg-flow-fold[aria-expanded=false]::before { transform: rotate(-45deg); }
+.rg-flow button.rg-condition {
+    display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; justify-content: flex-start;
+    margin: 8px 10px; padding: 7px 10px; width: calc(100% - 20px); font-size: .875rem;
+    background: var(--panel); border: 1px solid var(--line); text-align: left; overflow-wrap: anywhere;
+}
+.rg-source { font: 600 .875rem/1.5 var(--mono); }
+.rg-condition strong { color: var(--rg-color); font-weight: 620; }
+.rg-condition small { width: 100%; font-size: .75rem; color: var(--sub); }
+.rg-flow .rg-condition:hover, .rg-flow .rg-flow-item:hover { border-color: var(--rg-color); }
+.rg-branch { display: grid; gap: 6px; padding: 8px 10px; border-radius: 7px; grid-template-columns: minmax(0,1fr); }
+.rg-if_bool > .rg-branch { padding-top: 0; }
+.rg-branch + .rg-branch { padding-top: 6px; border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
+.rg-branch-head { display: flex; gap: 8px; align-items: center; font-size: .8125rem; font-weight: 620; }
+.rg-branch-head > span { color: var(--success); }
+.rg-branch[data-branch=otherwise] > .rg-branch-head > span { color: var(--warning); }
+.rg-branch-head small { color: var(--sub); font-size: .75rem; font-weight: normal; }
+.rg-flow button.rg-flow-add { min-height: 26px; padding: 1px 6px; font-size: .825rem; color: var(--rg-color); }
+.rg-branch-head .rg-flow-add { margin-left: auto; }
+.rg-repeat > .rg-branch > .rg-branch-head .rg-flow-add { width: 100%; min-height: 40px; border: 1px dashed currentColor; }
+.rg-flow .rg-flow-add:hover, .rg-flow .rg-flow-fold:hover { background: var(--panel); }
+.rg-flow button.rg-flow-item, .rg-branch > .rg-flow { border: 1px solid var(--border); }
+.rg-flow button.rg-flow-item {
+    display: grid; align-items: center; gap: 7px; padding: 7px 8px; font-size: .8125rem; line-height: 1.5;
+    text-align: left; overflow-wrap: anywhere; grid-template-columns: 2ch 18px minmax(0, 1fr);
+    cursor: grab; color: var(--ink); background: var(--panel);
+}
+.rg-step-index { color: var(--sub); font: .75rem var(--mono); text-align: center; }
+.rg-flow-item .rg-icon { width: 18px; height: 18px; color: var(--type-move); }
+.rg-flow-item.rg-wait .rg-icon { color: var(--type-wait); }
+.rg-flow-item.rg-pose .rg-icon { color: var(--type-pose); }
+.rg-flow-item.rg-call_module .rg-icon { color: var(--type-module); }
+.rg-flow-item.rg-call_action .rg-icon { color: var(--type-action); }
+.rg-branch > .rg-inner-selected { outline: 2px solid var(--accent); outline-offset: 0; }
+.rg-over, .rg-target { outline: 2px dashed var(--accent); outline-offset: -3px; background: var(--accent-soft); }
+.rg-before { box-shadow: 0 -4px var(--accent); }
+.rg-after { box-shadow: 0 4px var(--accent); }
 @media (forced-colors: active) {
     .rg-viewport { --wire: CanvasText; --accent: Highlight; --on-accent: HighlightText; }
     .rg-lines, .rg-port::after, .rg-card-head { forced-color-adjust: none; }
@@ -184,6 +256,5 @@
     .rg-card.rg-selected .rg-card-head { background: Highlight; color: HighlightText; }
     .rg-port::after { border-color: ButtonText; background: Canvas; }
     .rg-port:hover::after, .rg-port-armed::after { border-color: Highlight; background: Highlight; }
-    .rg-cut circle { fill: Canvas; stroke: Highlight; }
-    .rg-cut path { stroke: Highlight; }
+    .rg-card.rg-endpoint { outline-color: Highlight; }
 }

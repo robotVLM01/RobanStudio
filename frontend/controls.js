@@ -17,11 +17,18 @@
         label.append(element("span", "", text), control);
         return label;
     }
+    function bindSelect(input, change) {
+        let saved = input.value;
+        input.onchange = () => {
+            if (change(input.value) === false) input.value = saved;
+            else saved = input.value;
+        };
+    }
     function select(entries, value, change) {
         const input = element("select");
         for (const [id, title] of entries) input.add(new Option(title, id));
         input.value = value;
-        input.onchange = () => change(input.value);
+        bindSelect(input, change);
         return input;
     }
     // Older engines need a measured height when a field is revealed or its text wraps.
@@ -66,6 +73,108 @@
         input.oninput = () => change(input.valueAsNumber);
         return field(label, input);
     }
+    function inputError(input) {
+        const {validity, min, max, valueAsNumber} = input;
+        if (validity.valueMissing || validity.badInput) return "请填写有效的" + (input.type === "number" ? "数值" : "内容");
+        if (validity.rangeOverflow || validity.rangeUnderflow) {
+            return min && max ? "请输入 " + min + " 至 " + max + " 之间的值" : "输入值不能小于 " + min;
+        }
+        if (validity.stepMismatch && input.step === "10") {
+            const lower = Math.floor(valueAsNumber / 10) * 10;
+            return "时长须为 10 ms 的整数倍，可改为 " + lower + " 或 " + (lower + 10) + " ms";
+        }
+        return input.validationMessage || "请检查输入值";
+    }
+
+    // Typing a number can involve incomplete values such as "-" or "1.".
+    // Commit once per edit, keeping invalid text and native keyboard focus intact.
+    function editBuffer(onChange, onError) {
+        const pending = new Map();
+        function bind(input, apply) {
+            input.defaultValue = input.value;
+            function finish() {
+                input.setCustomValidity("");
+                pending.delete(input);
+                onChange();
+            }
+            function commit(report = true) {
+                if (!pending.has(input)) return true;
+                if (input.validity.valid) {
+                    try {
+                        apply(input.type === "number" ? input.valueAsNumber : input.value);
+                        input.defaultValue = input.value;
+                        finish();
+                        return true;
+                    } catch (error) { input.setCustomValidity(error.message); }
+                }
+                if (report) onError(input, inputError(input));
+                return false;
+            }
+            input.oninput = () => {
+                input.setCustomValidity("");
+                pending.set(input, commit);
+                onChange();
+            };
+            input.onchange = () => commit();
+            input.onkeydown = event => {
+                if (event.isComposing) return;
+                if (event.key === "Enter") { event.preventDefault(); commit(); }
+                if (event.key === "Escape" && pending.has(input)) {
+                    event.preventDefault();
+                    input.value = input.defaultValue;
+                    finish();
+                }
+            };
+        }
+        function commit(report = true) {
+            for (const submit of pending.values()) if (!submit(report)) return false;
+            return true;
+        }
+        return {bind, commit, get dirty() { return pending.size > 0; }};
+    }
+
+    function resourceName(items, item) {
+        const same = items.filter(other => other.name === item.name);
+        return same.length > 1 ? item.name + "（" + (same.findIndex(other => other.id === item.id) + 1) + "）" : item.name;
+    }
+
+    // Count references, not iterations. A nested caller still shares the definition
+    // even if it isn't currently connected to the main program.
+    function editScope(project, ordered, location, resource) {
+        if (!resource) return null;
+        const {id, tracks} = resource;
+        const references = n => tracks ? Array.from(window.RobanCore.walkSteps([n]))
+            .filter(s => s.type === "call_action" && s.params.action_id === id).length :
+            window.RobanCore.moduleReferences(n).filter(ref => ref === id).length;
+        const countIn = nodes => nodes.reduce((sum, n) => sum + references(n), 0);
+        const calls = countIn(project.nodes);
+        const nested = new Set();
+        let count = calls;
+        for (const m of project.modules) {
+            const uses = m.kind === "python" ? Number(!!tracks && m.actionIds.includes(id)) : countIn(m.nodes);
+            if (uses) nested.add(m.name);
+            count += uses;
+        }
+        if (count < 2) return null;
+        const steps = ordered.flatMap((n, i) => references(n) ? [i + 1] : []);
+        const detached = calls - countIn(ordered);
+        const notes = ["共用 " + count + " 处"];
+        if (steps.length) notes.push("主程序第 " + steps.join("、") + " 步");
+        if (detached) notes.push("另有 " + detached + " 处未接入");
+        if (nested.size) notes.push("模块内 " + [...nested].join("、"));
+        const control = element("div", "edit-scope");
+        control.append(element("span", "", notes.join(" · ")));
+        const index = ordered.findIndex(n => n.id === location.id);
+        const key = tracks ? "action_id" : "module_id";
+        const local = index >= 0 && window.RobanFlow.step(project, location).params[key] === id && resource.kind !== "python";
+        if (!local) return {control};
+        const picker = element("select");
+        picker.setAttribute("aria-label", "保存范围");
+        picker.add(new Option("更新全部 " + count + " 处", "all"));
+        picker.add(new Option(location.path.length ? "仅当前调用另存副本" : "仅第 " + (index + 1) + " 步另存副本", "one"));
+        control.append(picker);
+        return {control, get local() { return picker.value === "one"; }, location, key};
+    }
 
     function copySourceButton(source, status) {
         return button("复制源码", async () => {
@@ -80,12 +189,24 @@
             }
         });
     }
+    function conditionParts(p, modules) {
+        if (p.operand === "iteration") return {source: "当前轮次",
+            test: window.RobanCore.iterationComparisons[p.operator] + " " + p.threshold, sampling: ""};
+        const fn = modules.find(m => m.id === p.condition_id);
+        const source = fn ? resourceName(modules, fn) : p.topic;
+        const test = p.operator ? window.RobanCore.comparisons[p.operator] + " " + p.threshold :
+            p.expected === false ? "为假" : "为真";
+        const sampling = p.samples > 1 ? "连续 " + (p.consecutive ?? 1) + " 次 · 最多 " + p.samples + " 次" : "";
+        return {source, test, sampling};
+    }
+
     // The inspector and the step editor share the same bindings, including per-call defaults.
-    function flowFields({type, params: p}, modules, commit, edit) {
+    function flowFields({type, params: p}, modules, commit, {edit, bind, loopCount}) {
         const root = document.createDocumentFragment();
         const row = (title, input) => field(title, input, edit ? "field" : "module-field");
         const find = id => modules.find(m => m.id === id);
-        const options = items => items.map(m => [m.id, m.name]);
+        const options = items => items.map(m => [m.id, resourceName(modules, m)]);
+        let sampleLimit;
         function picker(key, title) {
             const entries = options(modules.filter(m => m.id === p[key] || !window.RobanCore.isCondition(m)));
             if (type !== "call_module") entries.unshift(["", "跳过"]);
@@ -104,13 +225,16 @@
             input.max = max;
             input.required = true;
             input.value = value;
-            input.onchange = () => {
-                if (!input.reportValidity()) return;
-                commit(q => {
-                    q[key] = input.valueAsNumber;
-                    if (key === "consecutive" && q.consecutive > (q.samples ?? 1)) q.samples = q.consecutive;
-                });
-            };
+            if (key === "samples") sampleLimit = input;
+            bind(input, (q, value) => {
+                q[key] = value;
+                if (key !== "consecutive") return;
+                sampleLimit.min = value;
+                if (value > (q.samples ?? 1)) {
+                    q.samples = value;
+                    sampleLimit.defaultValue = sampleLimit.value = value;
+                }
+            });
             const unit = key === "timeout_ms" ? "ms" : "次";
             if (!edit) return row(title + "（" + unit + "）", input);
             const wrapper = element("span", "unit-input");
@@ -121,14 +245,14 @@
             if (!module?.inputs?.length) return;
             for (const {name, default: fallback} of module.inputs) {
                 const value = p.args && Object.hasOwn(p.args, name) ? p.args[name] : fallback;
-                const assign = next => commit(q => {
+                const assign = (q, next) => {
                     q.args = {...q.args, [name]: next};
                     if (next === fallback) delete q.args[name];
                     if (!Object.keys(q.args).length) delete q.args;
-                });
+                };
                 let input;
                 if (typeof fallback === "boolean") {
-                    input = select([["true", "是"], ["false", "否"]], value, v => assign(v === "true"));
+                    input = select([["true", "是"], ["false", "否"]], value, v => commit(q => assign(q, v === "true")));
                 } else {
                     input = element("input");
                     input.type = typeof fallback === "number" ? "number" : "text";
@@ -136,60 +260,100 @@
                     input.maxLength = 256;
                     input.required = input.type === "number";
                     input.value = value;
-                    input.onchange = () => {
-                        if (input.reportValidity()) assign(input.type === "number" ? input.valueAsNumber : input.value);
-                    };
+                    bind(input, assign);
                 }
                 input.title = name + " · 默认值 " + fallback;
                 root.append(row(name, input));
             }
         }
-        if (type !== "if_bool") {
-            if (type === "repeat") root.append(number("count", "重复次数", p.count, 10000));
-            root.append(picker("module_id", type === "repeat" ? "循环体" : "调用目标"));
+        if (type === "call_module") {
+            root.append(picker("module_id", "调用目标"));
             argumentsFor(find(p.module_id));
-            if (!modules.length) root.append(element("p", "field-note", "可在「资源库 → 模块」新建分支或循环体。"));
             return root;
         }
-        const conditions = modules.filter(window.RobanCore.isCondition);
-        if (conditions.length) {
-            const sources = [["", "ROS Bool 话题"], ...options(conditions)];
-            root.append(row("判断依据", select(sources, p.condition_id || "", id => commit(q => {
-                delete q.args;
-                if (id) {
-                    q.condition_id = id;
-                    delete q.topic;
-                    delete q.timeout_ms;
-                } else {
-                    delete q.condition_id;
-                    q.topic = "/sensor_ready";
-                    q.timeout_ms = 1000;
-                }
-            }))));
+        if (type === "repeat") {
+            root.append(number("count", "循环次数", p.count, 10000));
+            if (!edit && !p.body) {
+                root.append(picker("module_id", "循环体"));
+                argumentsFor(find(p.module_id));
+            }
+            return root;
         }
+        const core = window.RobanCore;
+        const flow = window.RobanFlow;
+        const conditions = modules.filter(core.isCondition);
+        const sources = [["bool", "开关信号 · ROS Bool"], ["number", "数值比较 · ROS Float32"]];
+        if (loopCount) sources.unshift(["iteration", "当前轮次"]);
+        if (conditions.length) sources.push(["python", "Python 判断函数"]);
+        const iteration = p.operand === "iteration";
+        const kind = select(sources, flow.sourceOf(p), next => commit(q => flow.setSource(q, next, conditions[0]?.id)));
+        if (edit) kind.id = "flow-source";
+        root.append(row("判断来源", kind));
         if (p.condition_id) {
+            root.append(row("判断函数", select(options(conditions), p.condition_id, id => commit(q => {
+                q.condition_id = id;
+                delete q.args;
+            }))));
             argumentsFor(find(p.condition_id));
             if (edit) {
                 const open = button("编辑判断函数", () => edit(p.condition_id));
                 open.className = "form-button";
                 root.append(open);
             }
-        } else {
+        } else if (!iteration) {
             const topic = element("input");
             topic.value = p.topic;
             if (edit) topic.id = "flow-topic";
             topic.required = true;
-            topic.onchange = () => commit(q => { q.topic = topic.value.trim(); });
-            root.append(row("ROS Bool 话题", topic), number("timeout_ms", "等待消息超时", p.timeout_ms, Number.MAX_SAFE_INTEGER));
+            bind(topic, (q, value) => {
+                q.topic = value.trim();
+                if (edit) topic.value = q.topic;
+            });
+            root.append(row("话题名称", topic));
         }
-        const sampling = p.condition_id || p.consecutive !== undefined || p.samples !== undefined;
-        if (sampling) root.append(number("consecutive", "连续命中", p.consecutive ?? 1, 1000),
-            number("samples", "最多采样", p.samples ?? 1, 1000));
-        root.append(picker("module_id", "为真时执行"), picker("else_module_id", "为假时执行"));
-        root.append(element("p", "field-note", sampling ? "连续命中后执行一次。采样用尽时执行假分支。" :
-            "读取下一条 std_msgs/Bool 消息。超时会停止程序。"));
-        if (!modules.length) root.append(element("p", "field-note", "可在「资源库 → 模块」新建分支或循环体。"));
+        if (p.operator) {
+            const pair = element("div", "flow-pair");
+            const operators = iteration ? core.iterationComparisons : core.comparisons;
+            const operator = select(Object.entries(operators).map(([op, text]) => [op, text + " " + op]),
+                p.operator, op => commit(q => { q.operator = op; }));
+            const threshold = element("input");
+            threshold.type = "number";
+            threshold.required = true;
+            if (iteration) { threshold.min = 1; threshold.max = 10000; }
+            else threshold.step = "any";
+            threshold.value = p.threshold;
+            if (edit) { operator.id = "flow-operator"; threshold.id = "flow-threshold"; }
+            bind(threshold, (q, value) => { q.threshold = value; });
+            pair.append(row("比较方式", operator), row(iteration ? "第几轮" : "阈值", threshold));
+            root.append(pair);
+            if (iteration) root.append(element("p", "field-note", edit ?
+                "所在循环共 " + loopCount + " 轮，从第 1 轮开始判断。" : "从第 1 轮开始，按最内层循环计数。"));
+        } else {
+            const expected = select([["true", "为真 · True"], ["false", "为假 · False"]], p.expected ?? true,
+                value => commit(q => { q.expected = value === "true"; }));
+            if (edit) expected.id = "flow-expected";
+            root.append(row("满足条件的结果", expected));
+        }
+        if (!iteration) root.append(samplingFields());
+        if (p.topic) root.append(element("p", "field-note", "读取下一条消息。超时会停止程序，不执行「否则」。"));
+        if (!edit) {
+            if (!p.body) root.append(picker("module_id", "满足时执行"));
+            if (!p.otherwise) root.append(picker("else_module_id", "否则执行"));
+        }
         return root;
+
+        function samplingFields() {
+            const details = element("details", "flow-sampling");
+            details.open = p.samples > 1;
+            details.append(element("summary", "", p.condition_id ? "连续判断" : "超时与连续判断"));
+            if (!p.condition_id) details.append(number("timeout_ms", "单次等待超时", p.timeout_ms, Number.MAX_SAFE_INTEGER));
+            const limits = element("div", "flow-pair");
+            limits.append(number("consecutive", "连续满足", p.consecutive ?? 1, 1000),
+                number("samples", "最多读取", p.samples ?? 1, 1000));
+            details.append(limits, element("p", "field-note", "连续满足指定次数就执行一次，读完仍未达到则走「否则」。"));
+            return details;
+        }
     }
-    window.RobanControls = {copySourceButton, element, button, field, select, numberField, watchTextareaSize, flowFields};
+    window.RobanControls = {copySourceButton, element, button, field, select, numberField, watchTextareaSize,
+        conditionParts, flowFields, bindSelect, editBuffer, resourceName, editScope};
 })();

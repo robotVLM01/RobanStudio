@@ -199,21 +199,29 @@
         return {addTurn, records, followingActivity, hasTurns: () => changed};
     }
 
-    function programPreview(plan, actions, modules, previous) {
+    function programPreview(plan, actions, modules, previous, revise) {
         const preview = element("section", "program-preview");
         const catalogue = [...modules, ...plan.modules];
-        const names = {move_joint: "关节转到", pose: "同步姿态", wait: "等待", if_bool: "条件",
-            repeat: "重复", call_action: "轨迹", call_module: "模块"};
-        function describe(step) {
-            const p = step.params;
-            const target = catalogue.find(m => m.id === (step.type === "if_bool" ? p.condition_id : p.module_id));
+        const names = {move_joint: "关节转到", pose: "同步姿态", wait: "等待", if_bool: "如果…否则",
+            repeat: "循环", call_action: "轨迹", call_module: "模块"};
+        const byId = new Map(catalogue.map(m => [m.id, m]));
+        function inputDetails({type, params: p}) {
+            const target = byId.get(type === "if_bool" ? p.condition_id : p.module_id);
             const inputs = target?.inputs?.map(({name, default: value}) =>
                 name + " = " + JSON.stringify(p.args && Object.hasOwn(p.args, name) ? p.args[name] : value)) || [];
-            if (step.type === "pose") {
+            if (type === "pose") {
                 for (const t of p.targets) inputs.push(window.RobanCore.jointName(t.joint_id) + " " + t.target_deg + "°");
             }
             if (p.timeout_ms) inputs.push("单次超时 " + p.timeout_ms + " ms");
-            return [names[step.type], window.RobanModules.basicStepText(step, actions, catalogue), inputs.join(" · ")];
+            return inputs.join(" · ");
+        }
+        function describe(step) {
+            if (step.type === "start") return ["开始", "程序入口", ""];
+            const target = step.type === "call_module" && byId.get(step.params.module_id);
+            const type = target ? window.RobanModules.kindLabel(target) : names[step.type];
+            // A revision can change only a nested parameter, leaving the step title unchanged.
+            const inputs = Array.from(window.RobanCore.walkSteps([step]), inputDetails).filter(Boolean);
+            return [type, window.RobanModules.basicStepText(step, actions, catalogue), inputs.join(" · ")];
         }
         function list(steps) {
             const rows = element("ol");
@@ -225,12 +233,14 @@
             }
             return rows;
         }
+        const numbered = steps => revise ? [{type: "start"}, ...steps] : steps;
+        const steps = numbered(plan.steps);
         if (previous) {
             const lines = steps => steps.map(step => describe(step).filter(Boolean).join(" · "));
-            preview.append(changeSummary(lines(previous.steps), lines(plan.steps), "步骤"),
-                element("h4", "", "修改后 · " + plan.steps.length + " 步"));
+            preview.append(changeSummary(lines(numbered(previous.steps)), lines(steps), "步骤"),
+                element("h4", "", "修改后 · " + steps.length + " 步"));
         }
-        preview.append(list(plan.steps));
+        preview.append(list(steps));
         for (const m of plan.modules) {
             const detail = element("details", "agent-comparison");
             detail.append(element("summary", "", m.name + (m.source ? " · Python" : " · 积木组合")),
@@ -240,10 +250,11 @@
         return preview;
     }
 
-    function openCode({host, original, id, actionOptions, modules, presets, canvas, localService, onSave, onProgram, onClose, ai = true}) {
+    function openCode({host, original, id, scope, actionOptions, initialProgram, programSnapshot, localService,
+        draft, onDraftChange, onSave, onProgram, onClose, ai = true}) {
         const program = window.RobanProgram;
-        const current = program.fromCanvas(canvas);
-        const catalogue = modules.map(({id, name, kind, inputs, returnsValue, uses}) => ({
+        let latest = initialProgram;
+        const catalogue = modules => modules.map(({id, name, kind, inputs, returnsValue, uses}) => ({
             id, name, kind: kind === "python" ? "python" : "steps", returnsValue, uses,
             inputs: inputs?.map(({name, default: value}) => ({name, default: value}))
         }));
@@ -264,6 +275,14 @@
         source.wrap = "off";
         name.value = original?.entrypoint || previewEntrypoint(source.value);
         const initial = {description: description.value, source: source.value};
+        if (draft) {
+            description.value = draft.description;
+            source.value = draft.source;
+        }
+        const hasDraft = () => description.value !== initial.description || source.value !== initial.source;
+        function trackDraft() {
+            onDraftChange(hasDraft() ? {moduleId: original?.id ?? null, source: source.value, description: description.value} : null);
+        }
         source.addEventListener("beforeinput", event => {
             if (!event.cancelable || event.isComposing ||
                 !["insertLineBreak", "insertParagraph"].includes(event.inputType)) return;
@@ -299,6 +318,7 @@
         const actions = element("div", "myblock-actions");
         actions.append(check, save);
         const editor = element("section", "myblock-code-view");
+        if (scope) editor.append(scope.control);
         const entryField = field("入口函数", name);
         editor.append(entryField, sourceField, field("模块说明（选填）", description),
             actions, status, robotReference(actionOptions));
@@ -318,7 +338,7 @@
             element("p", "", original ? "描述要改动的行为，生成后可以逐行对照。" : "描述任务，AI 会生成可编辑的积木流程或 Python 函数。"));
         if (!original) {
             for (const [label, mode, task] of [
-                current ? ["给当前主程序加一段收尾动作", "revise", "保留当前动作，在主程序最后停留 1 秒再鞠躬。"] :
+                latest.current ? ["给当前主程序加一段收尾动作", "revise", "保留当前动作，在主程序最后停留 1 秒再鞠躬。"] :
                     ["点头两次，停留一秒再鞠躬", "program", "点头两次，等待 1 秒后鞠躬。"],
                 ["看到蓝色圆形就举手", "program", "读取下巴相机 /chin_camera/image，连续两帧检测到蓝色圆形就举手一次，最多检查 6 帧。"],
                 ["编写可调距离的判断函数", "python", "从 /range 读取测距，判断有效距离是否小于阈值。把阈值和话题做成输入参数，默认 0.4 米，输出布尔值。"]
@@ -334,7 +354,7 @@
             }
             const example = button("预览内置流程 · 红球互动", () => {
                 target.value = "program";
-                reviewProgram(addTurn("红球互动 · 内置示例"), window.RobanExamples.greeting(presets), [], true);
+                reviewProgram(addTurn("红球互动 · 内置示例"), window.RobanExamples.greeting(latest.presets), [], latest, true);
                 updateControls();
             });
             example.className = "agent-example";
@@ -353,7 +373,7 @@
         stop.className = "agent-stop";
         const context = element("span", "agent-context");
         const modes = [["program", "插入新流程"]];
-        if (current) modes.push(["revise", "修改主程序"]);
+        modes.push(["revise", "修改主程序"]);
         modes.push(["python", "Python 模块"]);
         const target = select(modes, original ? "python" : "program", updateControls);
         target.setAttribute("aria-label", "生成内容");
@@ -400,6 +420,8 @@
             const service = usesBackend();
             const isProgram = target.value !== "python";
             const revise = target.value === "revise";
+            const {current} = latest;
+            target.querySelector('[value="revise"]').disabled = !current;
             provider.textContent = model.configured || "设置模型";
             provider.title = model.configured ? "设置模型 · " + model.configured : "填写模型 ID 和密钥";
             provider.classList.toggle("is-ready", !!model.configured);
@@ -407,14 +429,14 @@
             target.hidden = Boolean(original) || Boolean(candidate);
             intent.placeholder = candidate ? "继续修改这份草稿…" : revise ? "描述当前流程中需要改动的部分…" :
                 isProgram ? "描述流程、条件和动作…" : "描述模块的输入、算法和输出…";
-            send.disabled = busy || model.probing || !intent.value.trim();
+            send.disabled = busy || model.probing || !intent.value.trim() || (revise && !current);
             send.title = model.configured ? "发送任务（⌘ / Ctrl + Enter）" : "发送前请先设置模型，输入的内容会保留";
             stop.hidden = !generation;
             basis.hidden = !candidate || isProgram || !hasSource();
             basis.disabled = busy;
             context.textContent = candidate ? (basis.hidden || basis.value === "draft" ? "基于上一版草稿" : "基于当前源码") :
-                revise ? "将发送主程序的 " + current.steps.length + " 步及参数" :
-                isProgram ? modules.length + " 个可用模块 · " + actionOptions.length + " 个动作" :
+                revise ? (current ? "将发送主程序的 " + current.steps.length + " 步及参数" : "当前主程序为空或超出可修改长度") :
+                isProgram ? latest.modules.length + " 个可用模块 · " + latest.actionOptions.length + " 个动作" :
                 hasSource() ? "基于当前源码" : "新建 Python 模块";
             actions.hidden = !service;
             staticHelp.hidden = service;
@@ -422,6 +444,7 @@
             check.disabled = busy || !service || !source.value.trim();
             save.disabled = check.disabled || (!original && !hasSource());
             if (candidate) candidate.controls.querySelectorAll("button").forEach(btn => { btn.disabled = busy; });
+            candidate?.refresh?.(busy);
         }
         function hasSource() {
             return Boolean(source.value.trim() && source.value.trim() !== template.trim());
@@ -478,6 +501,7 @@
             }, 450);
         }
         source.addEventListener("input", () => {
+            trackDraft();
             validation?.abort();
             validation = null;
             scheduleNamePreview();
@@ -485,9 +509,9 @@
             if (candidate?.source) basis.value = "source";
             updateControls();
         });
-        description.addEventListener("input", () => { status.textContent = ""; });
+        description.addEventListener("input", () => { trackDraft(); status.textContent = ""; });
         intent.addEventListener("input", updateControls);
-        if (usesBackend() && original && source.value !== template) scheduleNamePreview();
+        if (usesBackend() && (original || draft) && source.value !== template) scheduleNamePreview();
 
         function retireCandidate(message) {
             if (!candidate) return;
@@ -495,7 +519,8 @@
             candidate.controls.remove();
             candidate = null;
         }
-        function reviewProgram(turn, plan, history, example = false) {
+        function reviewProgram(turn, plan, history, base, example = false) {
+            const previous = candidate?.plan;
             retireCandidate("已有更新版本");
             const revise = target.value === "revise";
             const badge = element("span", "agent-draft-state", "待采用");
@@ -505,14 +530,32 @@
             const apply = button(revise ? "替换主程序" : "插入画布", () => {
                 if ((hasSource() || intent.value.trim()) && !window.confirm("采用流程并关闭构建器？未保存的源码和输入将被清除。")) return;
                 try {
-                    onProgram(plan, revise);
+                    onProgram(plan, revise, base);
                     onClose();
-                } catch (err) { turn.finish(err.message, "error"); }
+                } catch (err) { warning.textContent = err.message; warning.hidden = false; }
             });
             apply.className = "module-primary";
-            controls.append(button("放弃草稿", () => { retireCandidate("已放弃"); updateControls(); }), apply);
-            turn.result.append(header, programPreview(plan, actionOptions, modules, revise ? current : null), controls);
-            candidate = {plan, history, controls, badge, record: turn.record};
+            const warning = element("p", "agent-stale", "草稿已过期，画布或引用已更改。");
+            const rebuild = button("用当前画布重建", () => {
+                const task = intent.value.trim() || turn.record.task;
+                retireCandidate("已过期");
+                intent.value = task;
+                updateControls();
+                generate();
+            });
+            function refresh(busy) {
+                const stale = revise && base !== latest && !base.matches();
+                apply.hidden = stale;
+                warning.hidden = rebuild.hidden = !stale;
+                rebuild.disabled = busy || !latest.current;
+                badge.textContent = stale ? "已过期" : "待采用";
+                if (stale) send.disabled = true;
+            }
+            controls.append(warning, button("放弃草稿", () => { retireCandidate("已放弃"); updateControls(); }), rebuild, apply);
+            const compare = revise ? base.current : previous;
+            turn.result.append(header, programPreview(plan, base.actionOptions, base.modules, compare, revise), controls);
+            candidate = {plan, history, base, controls, badge, record: turn.record, refresh};
+            refresh(false);
             basis.value = "draft";
             turn.finish(example ? "内置示例，未请求模型。可直接插入或让 Agent 修改。" :
                 revise ? "采用后替换已连接的主程序，保留独立积木和模块库。可一次撤销。" :
@@ -539,6 +582,7 @@
                 source.value = draft.source;
                 name.value = draft.entrypoint;
                 if (!description.value.trim()) description.value = summary;
+                trackDraft();
                 sourceHistory = history;
                 retireCandidate("已采用");
                 status.textContent = usesBackend() ? "草稿已采用，可编辑后保存。" : "草稿已采用，可继续编辑或复制源码。";
@@ -563,19 +607,22 @@
         }
         async function generate() {
             const task = intent.value.trim();
-            if (!task || generation || validation || model.probing) return;
+            if (!task || generation || validation || model.probing || send.disabled) return;
             if (!model.configured) return openSettings();
             const workingSource = source.value;
             const isProgram = target.value !== "python";
             const parent = basis.hidden || basis.value === "draft" ? candidate : null;
             const baseSource = parent?.source ?? (hasSource() ? workingSource : "");
             const history = parent?.history ?? (isProgram ? [] : sourceHistory);
-            const payload = {description: task, actions: actionOptions};
+            // Keep the request's canvas even if the user edits during generation.
+            // A new thread starts from the live canvas, never the editor's opening state.
+            const base = parent?.base ?? latest;
+            const payload = {description: task, actions: isProgram ? base.actionOptions : actionOptions};
             if (isProgram) {
                 payload.target = "program";
-                payload.modules = catalogue;
+                payload.modules = catalogue(base.modules);
                 if (parent?.plan) payload.currentProgram = program.describe(parent.plan);
-                else if (target.value === "revise") payload.currentProgram = current;
+                else if (target.value === "revise") payload.currentProgram = base.current;
             } else if (baseSource) payload.currentSource = baseSource;
             if (history.length) payload.history = history;
             const turn = addTurn(task);
@@ -591,7 +638,7 @@
                 });
                 if (generation !== run) return;
                 const nextHistory = [...history, {request: Array.from(task).slice(0, 1000).join("")}].slice(-4);
-                if (draft.kind === "program") reviewProgram(turn, draft, nextHistory);
+                if (draft.kind === "program") reviewProgram(turn, draft, nextHistory, base);
                 else reviewDraft(turn, draft, baseSource, workingSource, nextHistory, parent?.summary || description.value.trim() || task);
             } catch (error) {
                 if (generation !== run) return;
@@ -638,8 +685,8 @@
                     if (candidate) candidate.record.review = "保存时放弃";
                     if (records.length) rememberSession(id, {source: code, records, history: sourceHistory});
                     onClose();
-                } else status.textContent = "校验通过 · " + (result.inputs?.length || 0) + " 个输入" +
-                    (window.RobanCore.isCondition({kind: "python", ...result}) ? " · 可用于感知条件，请返回布尔值" : "");
+                } else status.textContent = "校验通过" + (hasDraft() ? "，尚未保存到工程" : "") + " · " + (result.inputs?.length || 0) + " 个输入" +
+                    (window.RobanCore.isCondition({kind: "python", ...result}) ? " · 可用于「如果…否则」，请返回布尔值" : "");
             } catch (error) {
                 if (inspection === job) inspection = null;
                 if (validation === job.controller) status.textContent = error.message;
@@ -669,10 +716,13 @@
         showView(ai);
         updateControls();
         return {
+            hasDraft,
+            projectChanged() { latest = programSnapshot(); updateControls(); },
             focus() { (agent.hidden ? source : intent).focus({preventScroll: true}); },
+            focusSource() { showView(false); source.focus(); },
             focusAI() { showView(true); intent.focus({preventScroll: true}); },
             isDirty() {
-                return Boolean(hasTurns() || intent.value.trim()) || description.value !== initial.description || source.value !== initial.source;
+                return Boolean(hasTurns() || intent.value.trim()) || hasDraft();
             },
             dispose() {
                 document.removeEventListener(modelChange, updateControls);

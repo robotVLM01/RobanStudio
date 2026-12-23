@@ -104,6 +104,65 @@ class AgentProgramTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "camera offline"):
             run_script(code, [RuntimeError("camera offline")])
 
+    def flow_script(self, **condition):
+        def wait(ms):
+            return {"type": "wait", "params": {"duration_ms": ms}}
+
+        decision = {"type": "if_bool", "params": {
+            "topic": "/distance", "timeout_ms": 1250, "body": [wait(100), wait(150)],
+            "otherwise": [wait(200)], **condition,
+        }}
+        loop = {"type": "repeat", "params": {"count": 2, "body": [decision, wait(300)]}}
+        plan = {"kind": "program", "name": "循环判断", "steps": [loop, wait(400)]}
+        return compile_run(as_project(self.generate([plan])))["code"]
+
+    def test_each_iteration_reads_again_and_only_runs_the_selected_branch(self):
+        for operator, values in [("<", [0.4, 0.5]), ("<=", [0.5, 0.6]), (">", [0.6, 0.5]), (">=", [0.5, 0.4])]:
+            with self.subTest(operator=operator):
+                code = self.flow_script(operator=operator, threshold=0.5)
+                self.assertNotIn("import Bool", code)
+                ros = run_script(code, [types.SimpleNamespace(data=x) for x in values])
+                self.assertEqual([c.args[0] for c in ros.sleep.call_args_list], [0.1, 0.15, 0.3, 0.2, 0.3, 0.4])
+                self.assertEqual(ros.wait_for_message.call_count, 2)
+                ros.wait_for_message.assert_called_with("/distance", object, timeout=1.25)
+
+    def test_expected_false_counts_consecutive_false_samples_before_branching(self):
+        code = self.flow_script(expected=False, samples=3, consecutive=2)
+        frames = [types.SimpleNamespace(data=x) for x in [False, False, False, True, False]]
+        ros = run_script(code, frames)
+        self.assertEqual([c.args[0] for c in ros.sleep.call_args_list], [0.1, 0.15, 0.3, 0.2, 0.3, 0.4])
+        with self.assertRaisesRegex(TypeError, "True or False"):
+            run_script(code, [types.SimpleNamespace(data=0)])
+
+    def test_invalid_reading_does_not_act_like_a_miss(self):
+        code = self.flow_script(operator="<", threshold=0.5)
+        for value in [float("nan"), float("inf"), -float("inf")]:
+            with self.assertRaisesRegex(ValueError, "Invalid Float32"):
+                run_script(code, [types.SimpleNamespace(data=value)])
+        with self.assertRaisesRegex(RuntimeError, "timeout"):
+            run_script(code, [RuntimeError("timeout")])
+
+    def test_nested_loops_count_from_one_and_keep_their_own_counter(self):
+        def decision(op, n, yes_ms, no_ms):
+            return {"type": "if_bool", "params": {
+                "operand": "iteration", "operator": op, "threshold": n,
+                "body": [{"type": "wait", "params": {"duration_ms": yes_ms}}],
+                "otherwise": [{"type": "wait", "params": {"duration_ms": no_ms}}],
+            }}
+
+        def loop(n, *steps):
+            return {"type": "repeat", "params": {"count": n, "body": steps}}
+
+        inner = loop(2, decision(">", 1, 200, 100))
+        outer = loop(3, inner, decision("==", 1, 300, 400))
+        plan = {"kind": "program", "name": "判断轮次", "steps": [outer]}
+        code = compile_run(as_project(self.generate([plan])))["code"]
+        self.assertNotIn("std_msgs", code)
+        ros = run_script(code, [])
+        ros.wait_for_message.assert_not_called()
+        self.assertEqual([c.args[0] for c in ros.sleep.call_args_list],
+                         [0.1, 0.2, 0.3, 0.1, 0.2, 0.4, 0.1, 0.2, 0.4])
+
     def test_sensor_thresholds_and_ros_bool(self):
         distance = {"name": "测距", "source": """import rospy
 from sensor_msgs.msg import Range

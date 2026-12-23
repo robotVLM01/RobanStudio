@@ -81,5 +81,20 @@ def red_ball(robot, min_area=180, topic='/camera/color/image_raw'):
             () => [{entrypoint: "red_ball", inputs, actionIds: [], uses: [], returnsValue: true}]);
     }
 
-    window.RobanExamples = {greeting, library};
+    // This example needs no sensor topic. Reuse matching course movements
+    // without replacing the user's own edited versions.
+    function firstTurn(project, newId) {
+        const groups = window.RobanCourseGroups;
+        function action(courseId) {
+            const template = groups.sections[0].entries.find(entry => entry.courseId === courseId);
+            const {id} = groups.importGroup(project, template, newId);
+            return {type: "call_module", params: {module_id: id}};
+        }
+        const params = window.RobanFlow.defaults("if_bool", 3);
+        params.body.push(action("track_bodyhub_hands_up"));
+        params.otherwise.push(action("track_bodyhub_nod"));
+        return {count: 3, body: [{type: "if_bool", params}]};
+    }
+
+    window.RobanExamples = {greeting, library, firstTurn};
 })();

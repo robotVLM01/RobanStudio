@@ -1,6 +1,8 @@
 (() => {
     "use strict";
     const core = window.RobanCore;
+    const flow = window.RobanFlow;
+    const {resourceName, editScope, bindSelect} = window.RobanControls;
     const $ = id => document.getElementById(id);
     const localService = location.protocol === "http:" && ["127.0.0.1", "localhost"].includes(location.hostname);
     const iconPaths = {
@@ -25,8 +27,8 @@
     iconPaths.collapse = '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16m-7-11 3 3-3 3"/>';
     iconPaths.call_module = iconPaths.workflow;
     iconPaths.repeat = '<path d="M4 9a8 8 0 1 1 0 6M4 4v5h5"/>';
-    iconPaths.if_bool = iconPaths.sliders;
-    const TYPES = {start: "开始", move_joint: "关节转到", pose: "同步姿态", wait: "等待", repeat: "重复模块", if_bool: "感知条件", call_action: "调用动作", call_module: "调用模块"};
+    iconPaths.if_bool = '<path d="m12 2 10 10-10 10L2 12zM12 7v6m0 3h.01"/>';
+    const TYPES = {start: "开始", move_joint: "关节转到", pose: "同步姿态", wait: "等待", repeat: "循环", if_bool: "如果…否则", call_action: "调用动作", call_module: "调用模块"};
     const icon = key => '<svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' + (iconPaths[key] || "") + "</svg>";
     document.querySelectorAll("[data-icon]").forEach(el => el.outerHTML = icon(el.dataset.icon));
     const esc = value => String(value).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -45,19 +47,30 @@
         p.edges.push({from: "s1", to: "g1"});
         return p;
     }
-    const storageKey = "robanstudio.project.v1";
+    const session = window.RobanProjectSession.open(window);
     function normalize(p) {
         core.validateProject(p);
-        return {...p, name: p.name?.trim() || "未命名工程", actions: p.actions || [], modules: p.modules || []};
+        return {...p, version: core.projectVersion(p), name: p.name?.trim() || "未命名工程",
+            actions: p.actions || [], modules: p.modules || []};
     }
     let project = example(), loadIssue = "";
-    try { const data = localStorage.getItem(storageKey); if (data) project = normalize(JSON.parse(data)); }
+    try { if (session.initial) project = normalize(JSON.parse(session.initial)); }
     catch { loadIssue = "上次的本地工程未能读取，已打开示例。"; }
     let selected = project.nodes.find(n => n.type === "move_joint" || n.type === "call_module")?.id || project.nodes[0].id;
+    let innerPath = [], insertTarget = null;
+    const selection = () => ({id: selected, path: innerPath});
     let shelfTab = "groups", outputTab = "code", result = null, toastTimer, scrollCode = true, draggedAction = null;
-    let codeEditor = null, projectIdentity = Symbol();
+    let codeEditor = null, projectIdentity = {file: session.initial ? "本页恢复的工程" : "内置示例"};
     const shelfQueries = {groups: "", actions: "", modules: ""};
     const past = [], future = [];
+    const edits = window.RobanControls.editBuffer(saveStatus, (input, message) => {
+        if ($("fields").contains(input)) showCodePanel(false);
+        input.focus();
+        input.scrollIntoView({block: "center", inline: "nearest"});
+        input.reportValidity();
+        toast(message + " · Esc 恢复原值", true);
+    });
+    const {bind: bindInput, commit: commitEdits} = edits;
     const workspace = document.querySelector(".workspace");
 
     // Tab lists share arrow-key navigation and keep a single tab stop per list.
@@ -90,78 +103,178 @@
         projectMenu.querySelector("summary").focus();
     });
     const graph = window.RobanGraph.mount($("canvas"), {
+        blockName,
         onSelect: selectBlock,
         onMove(id, x, y) { change(p => Object.assign(p.nodes.find(n => n.id === id), {x, y}), {fields: false}); },
         onConnect(from, to) {
             if (project.edges.some(e => e.from === from && e.to === to)) return;
+            const next = new Map(project.edges.map(edge => [edge.from, edge.to]));
+            for (let id = to; id; id = next.get(id)) {
+                if (id === from) {
+                    toast(blockName(node(from)) + " → " + blockName(node(to)) + " 会形成循环，已保留原连线", true);
+                    return;
+                }
+            }
             change(p => { p.edges = p.edges.filter(e => e.from !== from && e.to !== to); p.edges.push({from, to}); });
         },
         onDisconnect(from, to) { change(p => { p.edges = p.edges.filter(e => !(e.from === from && e.to === to)); }); },
-        onAdd(type, x, y) { const source = draggedAction; draggedAction = null; add(type, x, y, source); },
-        onEdit(id) {
-            const n = node(id);
-            if (!n) return;
-            selectBlock(id);
+        onAdd(type, x, y, dest) {
+            const source = draggedAction;
+            draggedAction = null;
+            add(type, source, {x, y}, dest);
+        },
+        onAddTo: chooseDestination,
+        onMoveInto: moveInto,
+        onLift: lift,
+        bindCount(input, location) {
+            input.onfocus = () => {
+                if (selected !== location.id || !flow.samePath(innerPath, location.path))
+                    selectBlock(location.id, location.path);
+            };
+            bindInput(input, count => {
+                change(p => { flow.step(p, location, true).params.count = count; }, {fields: false, raise: true});
+                if ($("flow-count")) $("flow-count").defaultValue = $("flow-count").value = count;
+            });
+        },
+        onEdit(id, path = []) {
+            if (!selectBlock(id, path)) return;
+            const n = flow.step(project, {id, path});
             if (n.type === "call_action") openAction(n.params.action_id);
             else if (n.type === "call_module") openModule(n.params.module_id);
             else ($("fields").querySelector("select,input") || $("inspector-heading")).focus();
         },
         onZoom(percent) { $("zoom-level").textContent = Math.round(percent) + "%"; }
     });
-    function selectBlock(id) {
-        if (!node(id)) return;
+    function selectBlock(id, path = []) {
+        if (!node(id) || !commitEdits()) return false;
         showCodePanel(false);
-        if (selected === id) return;
+        insertTarget = null;
+        renderDestination();
+        if (selected === id && flow.samePath(innerPath, path)) return true;
         selected = id;
-        graph.render(project, selected);
+        innerPath = path;
+        graph.render(project, selected, innerPath);
         inspector();
+        $("fields").scrollTop = 0;
         highlightGroup();
         updateSequenceSelection();
+        revealFlowCode();
+        return true;
     }
     function node(id = selected) { return project.nodes.find(n => n.id === id); }
     function toast(message, error = false) { clearTimeout(toastTimer); const el = $("toast"); el.hidden = false; el.classList.toggle("error", error); el.textContent = message; toastTimer = setTimeout(() => { el.hidden = true; }, 3400); }
-    function persist() {
-        try { localStorage.setItem(storageKey, JSON.stringify(project)); $("save-status").textContent = "已保存在此浏览器"; $("save-dot").classList.remove("error"); }
-        catch { $("save-status").textContent = "浏览器未能保存 · 请下载工程文件"; $("save-dot").classList.add("error"); }
+    function saveStatus() {
+        const draft = codeEditor?.view.hasDraft();
+        const notes = [];
+        if (edits.dirty) notes.push("有未提交的输入");
+        if (draft) notes.push("源码未保存到工程");
+        if (loadIssue) notes.push(loadIssue);
+        else if (!session.recoverable) notes.push("无法暂存，请及时保存");
+        else if (session.conflict) notes.push("其他页已更新 · 本页仅保留到关页，请下载");
+        else if (!session.sharedSaved) notes.push("仅保留到关页，请下载工程");
+        else if (draft) notes.push("草稿仅本页可恢复");
+        $("publish-project").hidden = !session.conflict;
+        $("save-dot").classList.toggle("error", notes.length > 0);
+        $("save-status").textContent = notes.join(" · ") || "已保存在此浏览器";
     }
-    function saveHistory() { past.push({project, selected, projectIdentity}); if (past.length > 50) past.shift(); future.length = 0; }
-    function change(edit, options = {}) {
-        const next = copy(project);
-        try { edit(next); core.validateProject(next); } catch (e) {
-            if (options.raise) throw e;
-            toast(e.message, true); inspector(); return false;
+    function persist(publish = false) {
+        loadIssue = "";
+        session.save(project, publish);
+        saveStatus();
+    }
+    window.addEventListener("storage", event => { session.sync(event); saveStatus(); });
+    window.addEventListener("beforeunload", event => {
+        if (!commitEdits(false) || !session.recoverable) {
+            event.preventDefault();
+            event.returnValue = true;
         }
-        if (JSON.stringify(next) === JSON.stringify(project)) return true;
-        saveHistory(); project = next;
-        if (options.select) selected = options.select;
-        if (!node()) selected = project.nodes.find(n => n.type === "start").id;
-        persist(); render(options.fields !== false);
-        if (options.fit) graph.fit();
+    });
+    window.addEventListener("pagehide", () => commitEdits(false));
+
+    function saveHistory() {
+        past.push({project, selected, innerPath, projectIdentity});
+        if (past.length > 50) past.shift();
+        future.length = 0;
+    }
+    // Compile the candidate before publishing it. The inspector, preview and
+    // delivery actions all see the same validated version.
+    function change(edit, {fields = true, raise, select, fit, allowUnresolved = true} = {}) {
+        if (fields && !commitEdits()) {
+            if (raise) throw new Error("请先修正积木属性中的输入。");
+            return false;
+        }
+        const next = copy(project);
+        let compiled;
+        try {
+            edit(next);
+            if (JSON.stringify(next) === JSON.stringify(project)) return true;
+            compiled = core.compile(next, {allowUnresolved});
+            next.version = core.projectVersion(next);
+        } catch (error) {
+            if (raise) throw error;
+            toast(error.message, true);
+            return false;
+        }
+        saveHistory();
+        project = next;
+        if (select) {
+            const nextSelection = typeof select === "function" ? select() : {id: select};
+            selected = nextSelection.id;
+            innerPath = nextSelection.path || [];
+        }
+        if (!node()) {
+            selected = project.nodes.find(n => n.type === "start").id;
+            innerPath = [];
+        }
+        if (fields) insertTarget = null;
+        persist();
+        render(compiled, fields);
+        if (fit) graph.fit(selected);
         return true;
     }
-    function restore(from, to) {
-        if (!from.length) return;
-        if (from[from.length - 1].projectIdentity !== projectIdentity && !canDiscardCode()) return;
-        to.push({project, selected, projectIdentity});
-        const previous = from.pop();
-        if (previous.projectIdentity !== projectIdentity) closeCodeEditor();
-        ({project, selected, projectIdentity} = previous);
-        scrollCode = true; persist(); render(); graph.fit();
+    function switchProject(snapshot) {
+        if (snapshot.projectIdentity !== projectIdentity) {
+            closeCodeEditor();
+            graph.clearFolds();
+        }
+        ({project, selected, innerPath = [], projectIdentity} = snapshot);
+        insertTarget = null;
+        scrollCode = true;
+        persist();
+        render();
+        graph.fit(core.branchKeys(node().type).length ? selected : null);
     }
-    function replaceProject(next) {
+    function restore(from, to) {
+        if (!commitEdits() || !from.length) return;
+        const target = from.at(-1);
+        if (target.projectIdentity !== projectIdentity) {
+            const action = from === past ? "撤销" : "重做";
+            const label = (p, identity) => "「" + p.name + "」 (" + identity.file + ")";
+            if (!window.confirm(action + "将切换工程\n从 " + label(project, projectIdentity) +
+                "\n到 " + label(target.project, target.projectIdentity) + "\n继续切换？") || !canDiscardCode()) return;
+        }
+        to.push({project, selected, innerPath, projectIdentity});
+        switchProject(from.pop());
+    }
+    function replaceProject(next, file = "新建工程") {
         next = normalize(next);
-        if (!canDiscardCode()) return false;
-        saveHistory(); closeCodeEditor(); projectIdentity = Symbol(); project = next; selected = next.nodes.find(n => n.type === "move_joint")?.id || next.nodes.find(n => n.type === "start").id;
-        scrollCode = true; persist(); render(); graph.fit();
+        if (!commitEdits() || !canDiscardCode()) return false;
+        saveHistory();
+        const first = next.nodes.find(n => core.branchKeys(n.type).length) ??
+            next.nodes.find(n => n.type === "move_joint") ?? next.nodes.find(n => n.type === "start");
+        switchProject({project: next, selected: first.id, projectIdentity: {file}});
         return true;
     }
     function defaultParams(type, actionId) {
         if (type === "move_joint") return {joint_id: 22, target_deg: 10, duration_ms: 1000};
-        if (type === "repeat") return {count: 2, module_id: null};
-        if (type === "if_bool") return {topic: "/sensor_ready", timeout_ms: 1000, module_id: null, else_module_id: null};
         if (type === "wait") return {duration_ms: 500};
         if (type === "pose") return {targets: [{joint_id: 21, target_deg: 0}, {joint_id: 22, target_deg: 10}], duration_ms: 1000};
         if (type === "call_action") return {action_id: actionId};
+    }
+    function actionChoiceName({action, actionId}) {
+        const saved = project.actions.find(a => a.id === actionId);
+        if (saved) return resourceName(project.actions, saved);
+        return project.actions.some(a => a.name === action.name) ? action.name + "（预设）" : action.name;
     }
     function actionForCall(actions, choice) {
         if (choice?.actionId) return choice.actionId;
@@ -169,9 +282,10 @@
         const preset = choice?.action || defaultPreset;
         return actionLibrary.include(actions, preset, () => uid("action"));
     }
-    function add(type, x, y, source) {
+    function add(type, source, position, dest = insertTarget) {
         if (type === "start" || !Object.hasOwn(TYPES, type)) return;
-        const id = uid("block"), loose = Number.isFinite(x) && Number.isFinite(y);
+        const id = uid("block"), loose = !dest && !!position;
+        let target = {id, path: []};
         const added = change(p => {
             const actionId = type === "call_action" ? actionForCall(p.actions, source) : undefined;
             let params;
@@ -181,13 +295,21 @@
                     : source?.moduleId;
                 params = {module_id: moduleId};
             } else if (type === "if_bool" && source?.moduleId) {
-                params = {condition_id: source.moduleId, module_id: null, else_module_id: null};
+                params = {condition_id: source.moduleId, body: [], otherwise: []};
+            } else if (source?.firstTurn) {
+                params = window.RobanExamples.firstTurn(p, () => uid("module"));
+            } else if (core.branchKeys(type).length) {
+                params = flow.defaults(type, dest && flow.enclosingCount(p, dest));
             } else params = defaultParams(type, actionId);
-            insertBlock(p, id, type, params, loose ? {x, y} : null);
-        }, {select: id, fit: !loose});
+            if (dest) target = flow.insert(p, dest, {type, params});
+            else insertBlock(p, id, type, params, position);
+            if (source?.firstTurn) target.path.push("body", 0);
+        }, {select: () => target, fit: !loose});
         if (added) {
             showCodePanel(false);
-            if (!loose) document.querySelector(".rg-selected .rg-card-body")?.focus({preventScroll: true});
+            $("fields").scrollTop = 0;
+            const active = innerPath.length ? ".rg-inner-selected:is(button), .rg-inner-selected .rg-flow-nested" : ".rg-selected .rg-card-body";
+            if (!loose) document.querySelector(active)?.focus({preventScroll: true});
         }
         if (loose && added) toast("已放置积木，连接端口即可加入程序");
     }
@@ -221,12 +343,13 @@
             p.actions.push(copy(action));
         }
     }
-    function insertProgram(p, plan, catalog, anchor, first, before) {
+    function insertProgram(p, plan, catalog, anchor, selectedId, before) {
         const {steps, modules, actionIds} = window.RobanProgram.instantiate(plan, uid);
         includeActions(p, actionIds, catalog);
         p.modules.push(...modules);
         agentModules.include(p, steps.concat(modules.flatMap(m => m.nodes || [])));
-        steps.forEach((step, i) => { step.id = i === 0 ? first : uid("block"); });
+        const focus = before ? window.RobanProgram.firstChange(before, steps) : 0;
+        steps.forEach((step, i) => { step.id = i === focus ? selectedId : uid("block"); });
         if (before) {
             if (before.length !== result.ordered.length - 1) throw new Error("主程序长度已更改，请基于最新画布重新构建。");
             window.RobanProgram.replaceRange(p, result.ordered, before, steps);
@@ -237,29 +360,85 @@
             anchor = id;
         }
     }
+    function chooseDestination(dest) {
+        if (!selectBlock(dest.id, dest.path)) return;
+        insertTarget = dest;
+        renderDestination();
+        $("shelf").querySelector("button[draggable=true]:not([hidden])")?.focus({preventScroll: true});
+    }
+    function renderDestination() {
+        $("flow-destination")?.remove();
+        for (const region of $("canvas").querySelectorAll(".rg-branch")) {
+            const target = region._destination;
+            region.classList.toggle("rg-target", !!insertTarget && target.id === insertTarget.id &&
+                target.key === insertTarget.key && flow.samePath(target.path, insertTarget.path));
+        }
+        if (!insertTarget) return;
+        const owner = flow.step(project, insertTarget);
+        const {element, button} = window.RobanControls;
+        const label = core.branchName(owner.type, insertTarget.key);
+        const bar = element("div", "flow-destination");
+        bar.id = "flow-destination";
+        bar.append(element("span", "", "选一块添加到「" + label + "」"), button("取消", () => selectBlock(selected, innerPath)));
+        $("shelf").prepend(bar);
+    }
+    function moveInto(from, dest) {
+        let target;
+        return change(p => { target = flow.move(p, from, dest); }, {select: () => target, fit: true});
+    }
+    function lift(from, point) {
+        const id = uid("block");
+        const added = change(p => {
+            const {type, params} = flow.remove(p, from);
+            insertBlock(p, id, type, params, point, from.id);
+        }, {select: id, fit: !point});
+        if (added && point) toast("已移出，连接端口即可加入主程序");
+    }
     function removeSelected() {
-        const item = node(); if (!item || item.type === "start") return;
+        const item = node();
+        if (!item || item.type === "start") return;
         const incoming = project.edges.find(e => e.to === item.id), outgoing = project.edges.find(e => e.from === item.id);
-        change(p => { p.nodes = p.nodes.filter(n => n.id !== item.id); p.edges = p.edges.filter(e => e.from !== item.id && e.to !== item.id);
-            if (incoming && outgoing) p.edges.push({from: incoming.from, to: outgoing.to});
-        }, {select: incoming?.from || outgoing?.to || project.nodes.find(n => n.type === "start").id, fit: true});
+        const target = innerPath.length ? flow.parent(selection()) :
+            {id: incoming?.from || outgoing?.to || project.nodes.find(n => n.type === "start").id};
+        change(p => { flow.remove(p, selection()); }, {select: () => target, fit: true});
+    }
+    function saveDefinition(p, collection, value, scope) {
+        const items = p[collection];
+        if (scope?.local) {
+            const id = uid(collection === "actions" ? "action" : "module");
+            items.push({...value, id});
+            flow.step(p, scope.location, true).params[scope.key] = id;
+            return id;
+        }
+        const index = items.findIndex(item => item.id === value.id);
+        if (index < 0) items.push(value);
+        else items[index] = value;
+        return value.id;
     }
     function openAction(id) {
         const action = project.actions.find(a => a.id === id);
         editAction(action);
     }
     function editAction(action, destination, source) {
-        window.RobanActions.open({action, imported: !!destination, groupImport: destination === "groups", onSave(saved) {
+        if (!commitEdits()) return;
+        const scope = editScope(project, result.ordered, selection(), action);
+        window.RobanActions.open({action, scope, imported: !!destination, groupImport: destination === "groups", onSave(saved) {
                 if (destination === "groups") {
                     const template = {...window.RobanCourseGroups.fromAction(saved), source};
                     saveImportedGroup(template);
                     return;
                 }
-                change(p => {
-                    const index = p.actions.findIndex(a => a.id === saved.id);
-                    if (index < 0) p.actions.push(saved); else p.actions[index] = saved;
-                }, {raise: true});
-                toast("轨迹已保存");
+                let savedId;
+                change(p => { savedId = saveDefinition(p, "actions", saved, scope); }, {raise: true});
+                if (shelfTab === "actions") {
+                    if (!saved.name.toLowerCase().includes(shelfQueries.actions.trim().toLowerCase())) {
+                        shelfQueries.actions = "";
+                        shelf();
+                    }
+                    const row = Array.from($("shelf").querySelectorAll("[data-action-id]")).find(r => r.dataset.actionId === savedId);
+                    row?.scrollIntoView({block: "nearest"});
+                }
+                toast(scope?.local ? "已为当前步骤另存轨迹副本" : "轨迹已保存");
             }});
     }
     function showCodePanel(visible) {
@@ -277,6 +456,8 @@
     function closeCodeEditor() {
         codeEditor?.view.dispose();
         codeEditor = null;
+        session.saveDraft(null);
+        saveStatus();
         showCodePanel(false);
     }
     function focusCodeEditor(ai = false) {
@@ -288,7 +469,27 @@
         showCodePanel(false);
         $("new-myblock").focus({preventScroll: true});
     };
-    function openModule(moduleId, capture, mode = "steps") {
+    function actionCatalog() {
+        const catalog = project.actions.slice();
+        const presets = new Map(actionLibrary.presets.map(a => [a.id, actionLibrary.include(catalog, a, () => uid("action"))]));
+        const actionOptions = catalog.map(action => ({id: action.id, name: resourceName(catalog, action)}));
+        return {catalog, presets, actionOptions};
+    }
+    function programSnapshot(library = actionCatalog()) {
+        const {modules, actions} = project;
+        const canvas = result.ordered;
+        return {
+            ...library, canvas, current: window.RobanProgram.fromCanvas(canvas),
+            modules: agentModules.available(modules),
+            matches() {
+                return window.RobanProgram.sameChain(canvas, result.ordered) &&
+                    JSON.stringify(modules) === JSON.stringify(project.modules) &&
+                    JSON.stringify(actions) === JSON.stringify(project.actions);
+            }
+        };
+    }
+    function openModule(moduleId, capture, mode = "steps", draft = null) {
+        if (!commitEdits()) return;
         const original = project.modules.find(m => m.id === moduleId);
         const ai = mode === "ai";
         const editCode = mode !== "steps" || original?.kind === "python";
@@ -299,42 +500,31 @@
             if (!canDiscardCode()) return;
             closeCodeEditor();
         }
-        const catalog = project.actions.slice();
-        const presets = new Map(actionLibrary.presets.map(a => [a.id, actionLibrary.include(catalog, a, () => uid("action"))]));
-        const presetIds = new Set(presets.values());
-        const actionOptions = catalog.map(action => {
-            const duplicate = catalog.some(a => a.id !== action.id && a.name === action.name);
-            const label = duplicate ? action.name + "（" + (presetIds.has(action.id) ? "预设" : "工程") + " · " + action.id + "）" : action.name;
-            return {id: action.id, name: label};
-        });
+        const library = actionCatalog();
         const initial = original && original.kind !== "python" ? core.validateModule(original, project.actions, project.modules).ordered.slice(1) : capture;
         const callId = uid("block"), id = original?.id || uid("module");
-        const canvas = result.ordered;
-        const {modules, actions} = project;
-        const options = {id, original, steps: initial, capture, actionOptions, uid, localService, presets, canvas,
-            modules: editCode ? agentModules.available(modules) : modules,
-            onProgram(plan, revise) {
-                if (revise && (JSON.stringify(project.modules) !== JSON.stringify(modules) ||
-                    JSON.stringify(project.actions) !== JSON.stringify(actions))) {
-                    throw new Error("模块或轨迹已经修改，请新建构建任务，读取最新主程序。");
-                }
-                const first = uid("block");
+        const scope = editScope(project, result.ordered, selection(), original);
+        const options = {id, original, scope, steps: initial, capture, actionOptions: library.actionOptions, uid, localService,
+            modules: project.modules, draft, programSnapshot,
+            onDraftChange(value) { session.saveDraft(value); saveStatus(); },
+            onProgram(plan, revise, base) {
+                const focus = uid("block");
                 change(p => {
-                    insertProgram(p, plan, catalog, selected, first, revise ? canvas.slice(1) : null);
-                    core.compile(p);
-                }, {raise: true, select: first, fit: true});
+                    if (revise && !base.matches()) throw new Error("草稿已过期，请用当前画布重建。");
+                    insertProgram(p, plan, base.catalog, selected, focus, revise ? base.canvas.slice(1) : null);
+                }, {raise: true, select: focus, fit: true, allowUnresolved: false});
                 toast((revise ? "主程序已更新" : "已插入 " + plan.steps.length + " 个积木") + "，可一次撤销");
             },
             onSave(module) {
                 change(p => {
                     const refs = module.kind === "python" ? module.actionIds :
-                        module.nodes.filter(n => n.type === "call_action").map(n => n.params.action_id);
-                    includeActions(p, refs, catalog);
+                        Array.from(core.walkSteps(module.nodes)).filter(n => n.type === "call_action").map(n => n.params.action_id);
+                    includeActions(p, refs, library.catalog);
                     if (original) {
                         const index = p.modules.findIndex(m => m.id === id);
                         if (JSON.stringify(p.modules[index]) !== JSON.stringify(original))
                             throw new Error("原模块已更改或移除。请重新打开模块进行编辑。");
-                        p.modules[index] = module;
+                        saveDefinition(p, "modules", module, scope);
                     }
                     else {
                         p.modules.push(module);
@@ -342,14 +532,14 @@
                         if (capture) {
                             window.RobanProgram.replaceRange(p, result.ordered, capture, [{id: callId, type: "call_module", params}]);
                         } else if (core.isCondition(module)) {
-                            insertBlock(p, callId, "if_bool", {condition_id: id, module_id: null, else_module_id: null});
+                            insertBlock(p, callId, "if_bool", {condition_id: id, body: [], otherwise: []});
                         } else insertBlock(p, callId, "call_module", params);
                     }
-                }, {raise: true, select: original ? selected : callId, fit: !original});
-                toast(original ? "程序模块已更新" : "程序模块已插入");
+                }, {raise: true, select: original ? null : callId, fit: !original});
+                toast(scope?.local ? "已为当前步骤另存副本" : original ? "程序模块已更新" : "程序模块已插入");
             }};
         if (editCode) {
-            const view = window.RobanAgent.openCode({...options, ai, host: $("myblock-editor"), onClose() {
+            const view = window.RobanAgent.openCode({...options, ai, initialProgram: programSnapshot(library), host: $("myblock-editor"), onClose() {
                     closeCodeEditor();
                     $("inspector-heading").focus({preventScroll: true});
                 }});
@@ -370,8 +560,22 @@
     function needsFunction(step) {
         return step.type === "source_module" && !step.params.module_id && !window.RobanSources.get(step.params.ref);
     }
+    function shelfMatches(tab, query) {
+        let names;
+        if (tab === "groups") {
+            names = window.RobanCourseGroups.catalogue(project.modules)
+                .flatMap(group => group.entries.map(m => m.name + " " + (m.source || "")));
+        } else if (tab === "actions") {
+            names = actionLibrary.groups(project.actions, {showCourse: false})
+                .flatMap(group => group.entries.map(actionChoiceName));
+        } else {
+            names = project.modules.filter(m => !m.courseId || m.kind === "python").map(m => m.name);
+        }
+        return names.filter(name => name.toLowerCase().includes(query)).length;
+    }
     function addShelfSearch(toolbar, controls, list, tab) {
-        const name = {groups: "动作组", actions: "轨迹", modules: "模块"}[tab];
+        const names = {groups: "动作组", actions: "轨迹", modules: "模块"};
+        const name = names[tab];
         const field = document.createElement("input");
         field.type = "search"; field.className = "course-search"; field.placeholder = "搜索" + name;
         field.setAttribute("aria-label", tab === "groups" ? "按名称或源文件搜索动作组" : "按名称搜索" + name);
@@ -386,7 +590,9 @@
         status.className = "search-count"; status.setAttribute("role", "status"); toolbar.append(status);
         const clear = document.createElement("button");
         clear.type = "button"; clear.className = "clear-search"; clear.textContent = "清除搜索";
-        list.append(clear);
+        const alternatives = document.createElement("div");
+        alternatives.className = "shelf-alternatives";
+        list.append(alternatives, clear);
         function filter() {
             shelfQueries[tab] = field.value;
             const query = field.value.trim().toLowerCase();
@@ -402,13 +608,27 @@
             }
             status.textContent = !query ? "" : matches ? "找到 " + matches + " 项" : "没有匹配的" + name;
             clear.hidden = !query || matches > 0;
+            alternatives.replaceChildren();
+            if (clear.hidden) return;
+            for (const [other, label] of Object.entries(names)) {
+                if (other === tab) continue;
+                const count = shelfMatches(other, query);
+                if (!count) continue;
+                const link = window.RobanControls.button("前往" + label + " · " + count + " 项", () => {
+                    shelfQueries[other] = field.value;
+                    $("tab-" + other).click();
+                    $("shelf").querySelector("input[type=search]")?.focus();
+                });
+                link.className = "clear-search";
+                alternatives.append(link);
+            }
         }
         field.oninput = () => { filter(); list.scrollTop = 0; };
         clear.onclick = () => { field.value = ""; filter(); list.scrollTop = 0; field.focus(); };
         filter();
     }
     function highlightGroup() {
-        const selectedBlock = node();
+        const selectedBlock = flow.step(project, selection());
         const id = selectedBlock?.type === "call_module" ? selectedBlock.params.module_id : null;
         for (const row of $("shelf").querySelectorAll(".saved-group")) {
             row.classList.toggle("current", row.dataset.moduleId === id);
@@ -437,26 +657,14 @@
             load.className = "fullbtn"; load.innerHTML = icon("folder") + "导入";
             load.title = "导入动作组"; load.setAttribute("aria-label", load.title);
             load.onclick = () => chooseActionFile("groups"); controls.append(load);
-            const projectGroups = project.modules.filter(m => m.courseId && m.kind !== "python");
-            const byCourse = new Map();
-            for (const module of projectGroups) {
-                if (!byCourse.has(module.courseId)) byCourse.set(module.courseId, []);
-                byCourse.get(module.courseId).push(module);
-            }
-            const courses = window.RobanCourseGroups.sections;
-            const builtins = new Set(courses.flatMap(section => section.entries.map(entry => entry.courseId)));
-            const sections = [{label: "工程动作组", entries: projectGroups.filter(m => !builtins.has(m.courseId))}];
-            for (const {label, entries} of courses) {
-                sections.push({label, entries: entries.flatMap(template => byCourse.get(template.courseId) || [template])});
-            }
+            const sections = window.RobanCourseGroups.catalogue(project.modules);
             for (const {label, entries} of sections) {
                 if (!entries.length) continue;
                 const section = group(label); section.classList.add("action-group");
                 for (const entry of entries) {
                     const saved = entry.nodes ? entry : null;
                     const name = entry.name;
-                    const sameName = saved && byCourse.get(entry.courseId).some(m => m !== saved && m.name === name);
-                    const displayName = sameName ? name + "（" + saved.id + "）" : name;
+                    const displayName = saved ? resourceName(project.modules, saved) : name;
                     const steps = saved ? saved.nodes.filter(n => n.type !== "start") : entry.steps;
                     const modules = steps.filter(n => n.type === "source_module");
                     const pending = modules.some(needsFunction);
@@ -470,7 +678,7 @@
                     button.innerHTML = badge("call_module") + '<span class="library-caption"><span>' + esc(displayName) +
                         '</span><small' + (pending ? ' class="needs-function"' : '') + '>' + detail + '</small></span><span class="grip">' + icon("grip") + '</span>';
                     button.dataset.search = (displayName + " " + (saved?.source || entry.source || "")).toLowerCase();
-                    button.onclick = () => add("call_module", undefined, undefined, source);
+                    button.onclick = () => add("call_module", source);
                     draggable(button, "call_module", source);
                     if (saved) {
                         const row = document.createElement("div"); row.className = "library-row saved-group";
@@ -483,27 +691,46 @@
                 }
             }
         } else if (shelfTab === "blocks") {
-            for (const [label, types] of [["运动", ["move_joint", "pose"]], ["流程控制", ["wait", "repeat"]], ["感知", ["if_bool"]]]) {
+            for (const [label, types] of [["运动", ["move_joint", "pose"]], ["流程控制", ["wait", "repeat", "if_bool"]]]) {
                 const g = group(label);
-                for (const type of types) { const b = document.createElement("button"); b.className = "tool-item"; b.innerHTML = badge(type) + TYPES[type] + '<span class="grip">' + icon("grip") + '</span>';
-                    b.setAttribute("aria-label", "插入" + TYPES[type]); b.title = "在选中积木之后插入，或拖到画布"; b.onclick = () => add(type); draggable(b, type); g.append(b); }
+                for (const type of types) {
+                    const b = document.createElement("button");
+                    b.className = "tool-item";
+                    b.innerHTML = badge(type) + TYPES[type] + (type === "if_bool" ? '<small class="flow-keyword">if</small>' : "") +
+                        '<span class="grip">' + icon("grip") + '</span>';
+                    b.setAttribute("aria-label", "插入" + TYPES[type]);
+                    b.title = "点击插入，或拖到画布、循环和条件分支内";
+                    b.onclick = () => add(type);
+                    draggable(b, type);
+                    g.append(b);
+                }
             }
 
+            const sample = group("流程示例");
+            const demo = window.RobanControls.button("", () => add("repeat", {firstTurn: true}));
+            demo.className = "tool-item flow-example";
+            demo.innerHTML = badge("repeat") + '<span class="library-caption">第一轮举手，之后点头<small>循环 3 次 · 如果…否则</small></span>';
+            demo.title = "插入循环与条件示例";
+            demo.setAttribute("aria-label", demo.title);
+            draggable(demo, "repeat", {firstTurn: true});
+            sample.append(demo);
         } else if (shelfTab === "actions") {
             for (const {label, entries} of actionLibrary.groups(project.actions, {showCourse: false})) {
                 const section = group(label); section.classList.add("action-group");
                 for (const choice of entries) {
                     const {action, actionId} = choice, axes = Object.keys(action.tracks).length;
                     const row = document.createElement("div"); row.className = "library-row";
-                    row.dataset.search = action.name.toLowerCase();
+                    if (actionId) row.dataset.actionId = actionId;
+                    const name = actionChoiceName(choice);
+                    row.dataset.search = name.toLowerCase();
                     const insert = document.createElement("button"); insert.className = "library-main";
-                    insert.innerHTML = badge("call_action") + '<span class="library-caption"><span>' + esc(action.name) + '</span><small>' + axes + ' 轴</small></span>';
+                    insert.innerHTML = badge("call_action") + '<span class="library-caption"><span>' + esc(name) + '</span><small>' + axes + ' 轴</small></span>';
                     const builtin = actionLibrary.presets.includes(action);
-                    insert.title = (builtin ? "插入预设轨迹 " : "插入轨迹 ") + action.name + " · " + axes + " 个关节" + (action.source ? " · " + action.source : "");
-                    insert.setAttribute("aria-label", (builtin ? "插入预设轨迹 " : "插入轨迹 ") + action.name + "（" + axes + " 个关节）");
-                    insert.onclick = () => add("call_action", undefined, undefined, choice);
+                    insert.title = (builtin ? "插入预设轨迹 " : "插入轨迹 ") + name + " · " + axes + " 个关节" + (action.source ? " · " + action.source : "");
+                    insert.setAttribute("aria-label", (builtin ? "插入预设轨迹 " : "插入轨迹 ") + name + "（" + axes + " 个关节）");
+                    insert.onclick = () => add("call_action", choice);
                     draggable(insert, "call_action", choice);
-                    const edit = document.createElement("button"); edit.className = "iconbtn"; edit.innerHTML = icon("edit"); edit.title = "编辑轨迹 " + action.name; edit.setAttribute("aria-label", edit.title);
+                    const edit = document.createElement("button"); edit.className = "iconbtn"; edit.innerHTML = icon("edit"); edit.title = "编辑轨迹 " + name; edit.setAttribute("aria-label", edit.title);
                     edit.onclick = () => {
                         if (actionId) openAction(actionId);
                         else editAction({id: uid("action"), name: action.name, tracks: action.tracks});
@@ -517,14 +744,15 @@
             const load = document.createElement("button"); load.className = "fullbtn"; load.innerHTML = icon("folder") + "导入轨迹"; load.onclick = () => chooseActionFile("actions");
             controls.classList.add("shelf-commands"); controls.append(b, load);
         } else {
-            const hasSteps = result.ordered.some(n => ["wait", "move_joint", "pose", "call_action"].includes(n.type));
+            const hasSteps = result.ordered.length > 1;
             controls.classList.add("module-commands");
             const create = document.createElement("button"); create.className = "fullbtn"; create.innerHTML = icon("plus") + "新建积木组合";
             create.onclick = () => openModule(); controls.append(create);
             const capture = document.createElement("button"); capture.className = "fullbtn"; capture.innerHTML = icon("blocks") + "封装画布片段";
             capture.disabled = !hasSteps;
-            capture.title = hasSteps ? "选择连续步骤，替换为一个可复用模块" : "主程序中需要至少一个可封装的运动、等待或轨迹积木";
-            capture.onclick = () => window.RobanModules.chooseRange({ordered: result.ordered, selected, actions: project.actions, onChoose: nodes => openModule(null, nodes)});
+            capture.title = hasSteps ? "选择连续步骤，替换为一个可复用模块" : "主程序中需要至少一个执行积木";
+            capture.onclick = () => window.RobanModules.chooseRange({ordered: result.ordered, selected,
+                actions: project.actions, modules: project.modules, onChoose: nodes => openModule(null, nodes)});
             controls.append(capture);
             // Course groups are managed at their original entries in the action-group library.
             const modules = project.modules.filter(module => !module.courseId || module.kind === "python");
@@ -539,18 +767,20 @@
                 for (const module of entries) {
                     const row = document.createElement("div"); row.className = "library-row";
                     row.dataset.search = module.name.toLowerCase();
-                    const main = document.createElement("button"); main.className = "library-main"; main.title = "插入 " + module.name;
+                    const name = resourceName(project.modules, module);
+                    const main = document.createElement("button"); main.className = "library-main"; main.title = "插入 " + name;
                     main.setAttribute("aria-label", main.title);
-                    main.innerHTML = badge(module.kind === "python" ? "code" : "call_module") + '<span class="library-caption">' + esc(module.name) + "</span>";
+                    main.innerHTML = badge(module.kind === "python" ? "code" : "call_module") + '<span class="library-caption">' + esc(name) + "</span>";
                     const source = {moduleId: module.id};
                     const type = core.isCondition(module) ? "if_bool" : "call_module";
-                    main.onclick = () => add(type, undefined, undefined, source); draggable(main, type, source);
-                    row.append(main, ...moduleControls(module)); section.append(row);
+                    main.onclick = () => add(type, source); draggable(main, type, source);
+                    row.append(main, ...moduleControls(module, name)); section.append(row);
                 }
             }
         }
         if (shelfTab !== "blocks" && list.querySelector("[data-search]")) addShelfSearch(toolbar, controls, list, shelfTab);
         if (shelfTab === "groups") highlightGroup();
+        renderDestination();
         list.scrollTop = scroll;
     }
     function moduleControls(module, label = module.name) {
@@ -573,12 +803,16 @@
     }
     function blockKind(n) {
         const module = n.type === "call_module" && project.modules.find(m => m.id === n.params.module_id);
-        return module ? (module.kind === "python" ? "MyBlock" : module.courseId ? "动作组" : "积木组合")
+        return module ? window.RobanModules.kindLabel(module)
             : n.type === "call_action" ? "关节轨迹" : TYPES[n.type];
     }
     function showSelection(n) {
-        const index = result.ordered.findIndex(step => step.id === n.id);
-        const position = index < 0 ? "未接入主程序" : "主程序 · 第 " + (index + 1) + " 步";
+        const index = result.ordered.findIndex(step => step.id === selected);
+        let position = index < 0 ? "未接入主程序" : "主程序 · 第 " + (index + 1) + " 步";
+        if (innerPath.length) {
+            const parent = flow.parent(selection());
+            position += " / " + core.branchName(flow.step(project, parent).type, parent.key) + "第 " + (parent.index + 1) + " 步";
+        }
         return '<div class="selected-type">' + badge(n.type) + '<div><h3>' + esc(blockKind(n)) + '</h3><small>' + position + '</small></div></div>';
     }
     function field(label, child) { return '<label class="field"><span>' + label + '</span>' + child + '</label>'; }
@@ -612,10 +846,63 @@
         }
         return html + '</div>';
     }
+    function stepNavigation(location) {
+        const {element, button} = window.RobanControls;
+        const parent = flow.parent(location);
+        const owner = flow.step(project, parent);
+        const total = core.branchSteps(owner, parent.key).length;
+        const back = button("返回" + (owner.type === "repeat" ? "循环" : "条件"), () => {
+            if (selectBlock(parent.id, parent.path)) graph.fit(parent.id);
+        });
+        const up = button("上移", () => moveInto(location, {...parent, index: parent.index - 1}));
+        const down = button("下移", () => moveInto(location, {...parent, index: parent.index + 2}));
+        up.disabled = parent.index === 0;
+        down.disabled = parent.index + 1 === total;
+        const nav = element("div", "flow-nav");
+        nav.append(back, up, down, button("移到主程序", () => lift(location)));
+        return nav;
+    }
+    function branchList(owner, {id, path}) {
+        const {element, button} = window.RobanControls;
+        const list = element("div", "flow-outline");
+        for (const key of core.branchKeys(owner.type)) {
+            const label = core.branchName(owner.type, key);
+            const steps = core.branchSteps(owner, key);
+            const head = element("div", "flow-outline-head");
+            const add = button("＋ 添加", () => chooseDestination({id, path, key}));
+            add.setAttribute("aria-label", "添加到" + label);
+            head.append(element("strong", "", label), element("span", "", steps.length ? steps.length + " 步" : "跳过"), add);
+            list.append(head);
+            steps.forEach((child, index) => {
+                const title = child.type === "call_module" || child.type === "call_action" ? stepDetail(child) :
+                    TYPES[child.type] + " · " + stepDetail(child);
+                const row = button((index + 1) + ". " + title, () => {
+                    if (selectBlock(id, [...path, key, index])) graph.fit(id);
+                });
+                row.title = title;
+                list.append(row);
+            });
+        }
+        return list;
+    }
     function inspector() {
         let trackDownload = null;
-        const el = $("fields"), n = node(); if (!n) { el.replaceChildren(); return; }
-        const p = n.params, set = fn => change(d => fn(d.nodes.find(x => x.id === n.id).params));
+        const el = $("fields"), location = selection(), n = flow.step(project, location);
+        const p = n.params;
+        const set = (fn, options) => change(d => fn(flow.step(d, location, true).params), options);
+        const bind = (input, assign) => bindInput(input, value => set(q => assign(q, value), {fields: false, raise: true}));
+        function changeJoint(joint, target) {
+            const [lo, hi] = core.limits[joint];
+            let adjustment;
+            const updated = set(params => {
+                const q = target(params), old = q.target_deg;
+                q.joint_id = joint;
+                q.target_deg = Math.max(lo, Math.min(hi, old));
+                if (old !== q.target_deg) adjustment = old + "° → " + q.target_deg + "°";
+            });
+            if (updated && adjustment) toast(joint + " 号关节范围 " + lo + "° 至 " + hi + "°，已调整 " + adjustment + "，可撤销");
+            return updated;
+        }
         let markup = showSelection(n);
         const duration = (label) => asNumber("field-duration", label, p.duration_ms, n.type === "wait" ? 0 : 10, "ms", n.type === "wait" ? 1 : 10)
             + (n.type === "wait" ? "" : '<p class="field-note">BodyHub 轨迹时间以 10 ms 为一格。</p>');
@@ -653,20 +940,21 @@
         } else markup += '<p class="field-note">程序从这里开始，沿右侧端口的连线依次执行。</p>';
         if (n.type !== "start") markup += '<div class="field-footer"><button class="danger" id="delete-block">' + icon("trash") + '移除积木</button></div>';
         el.innerHTML = markup;
-        function bindNum(id, fn) { const input = $(id); if (input) input.onchange = () => { if (!input.checkValidity()) {
-                    toast(id === "field-duration" && n.type !== "wait" ? "运动时长须为 10 ms 的正整数倍" : "输入值超出有效范围", true); inspector(); return;
-                } fn(input.valueAsNumber); }; }
-        if ($("flow-controls")) $("flow-controls").replaceWith(window.RobanControls.flowFields(n, project.modules, set, openModule));
-        bindNum("field-duration", v => set(q => { q.duration_ms = v; }));
-        bindNum("field-angle", v => set(q => { q.target_deg = v; }));
+        if (innerPath.length) el.querySelector(".selected-type").after(stepNavigation(location));
+        if ($("flow-controls")) $("flow-controls").replaceWith(window.RobanControls.flowFields(n, project.modules, set,
+            {edit: openModule, bind, loopCount: flow.enclosingCount(project, location)}));
+        if (core.branchKeys(n.type).length) el.querySelector(".field-footer").before(branchList(n, location));
+        if ($("field-duration")) bind($("field-duration"), (q, v) => { q.duration_ms = v; });
         if (n.type === "move_joint") {
-            $("field-joint").onchange = e => set(q => { q.joint_id = Number(e.target.value); const [lo, hi] = core.limits[q.joint_id]; q.target_deg = Math.max(lo, Math.min(hi, q.target_deg)); });
-            $("angle-slider").oninput = e => { $("field-angle").value = e.target.value; };
-            $("angle-slider").onchange = e => set(q => { q.target_deg = Number(e.target.value); });
+            const angle = $("field-angle"), slider = $("angle-slider");
+            bind(angle, (q, v) => { q.target_deg = v; slider.value = v; });
+            bindSelect($("field-joint"), value => changeJoint(Number(value), q => q));
+            slider.oninput = () => { angle.value = slider.value; angle.oninput(); };
+            slider.onchange = () => angle.onchange();
         } else if (n.type === "pose") {
-            p.targets.forEach((t, i) => {
-                $("target-" + i).onchange = e => set(q => { const joint_id = Number(e.target.value), [lo, hi] = core.limits[joint_id]; q.targets[i] = {joint_id, target_deg: Math.max(lo, Math.min(hi, t.target_deg))}; });
-                bindNum("deg-" + i, v => set(q => { q.targets[i].target_deg = v; }));
+            p.targets.forEach((_, i) => {
+                bindSelect($("target-" + i), value => changeJoint(Number(value), q => q.targets[i]));
+                bind($("deg-" + i), (q, v) => { q.targets[i].target_deg = v; });
             });
             el.querySelectorAll(".rm-target").forEach(b => b.onclick = () => set(q => { q.targets.splice(Number(b.dataset.i), 1); }));
             $("add-target").onclick = () => set(q => { const used = q.targets.map(t => t.joint_id); const joint_id = Array.from({length: 22}, (_, i) => i + 1).find(i => !used.includes(i)); q.targets.push({joint_id, target_deg: 0}); });
@@ -675,19 +963,16 @@
             for (const {label, entries} of actionLibrary.groups(project.actions)) {
                 const group = document.createElement("optgroup"); group.label = label;
                 for (const choice of entries) {
-                    const option = new Option(choice.action.name, String(choices.length));
+                    const option = new Option(actionChoiceName(choice), String(choices.length));
                     option.selected = choice.actionId === p.action_id;
                     group.append(option); choices.push(choice);
                 }
                 picker.append(group);
             }
-            picker.onchange = () => {
-                const choice = choices[picker.selectedIndex];
-                change(draft => {
-                    const actionId = actionForCall(draft.actions, choice);
-                    draft.nodes.find(item => item.id === n.id).params.action_id = actionId;
-                });
-            };
+            bindSelect(picker, value => change(draft => {
+                const actionId = actionForCall(draft.actions, choices[Number(value)]);
+                flow.step(draft, location, true).params.action_id = actionId;
+            }));
             $("edit-action").onclick = () => openAction(p.action_id);
         }
         if (n.type === "call_module") {
@@ -698,25 +983,48 @@
     }
     function highlight(line) {
         let s = "", pos = 0;
-        const re = /(#.*$|'(?:\\.|[^'\\])*'|\b(?:def|import|from|if|is|not|raise|try|finally|for|in|or|return|True|False|None)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\())/g;
-        for (const m of line.matchAll(re)) { s += esc(line.slice(pos, m.index)); const tok = m[0]; const cls = tok[0] === "#" ? "comment" : tok[0] === "'" ? "string" : /^\d/.test(tok) ? "number" : line[m.index + tok.length] === "(" ? "func" : "key"; s += '<span class="py-' + cls + '">' + esc(tok) + '</span>'; pos = m.index + tok.length; }
+        const re = /(#.*$|'(?:\\.|[^'\\])*'|u?"(?:\\.|[^"\\])*"|\b(?:def|import|from|if|else|is|not|raise|try|finally|for|in|or|return|True|False|None)\b|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*(?=\())/g;
+        for (const m of line.matchAll(re)) {
+            s += esc(line.slice(pos, m.index));
+            const tok = m[0];
+            const cls = tok[0] === "#" ? "comment" : /^u?['"]/.test(tok) ? "string" : /^\d/.test(tok) ? "number" :
+                line[m.index + tok.length] === "(" ? "func" : "key";
+            s += '<span class="py-' + cls + '">' + esc(tok) + '</span>';
+            pos = m.index + tok.length;
+        }
         return s + esc(line.slice(pos));
     }
-    let previousCode = "", sequenceProject = null;
+    let previousCode = "", mainLine = 0;
     const sequenceRows = new Map();
 
-    function stepDetail(n) {
-        const p = n.params;
-        switch (n.type) {
-            case "call_module": return project.modules.find(m => m.id === p.module_id).name;
-            case "call_action": return project.actions.find(a => a.id === p.action_id).name;
-            case "move_joint": return core.jointName(p.joint_id) + " · " + p.target_deg + "°";
-            case "pose": return p.targets.length + " 个关节";
-            case "wait": return p.duration_ms + " ms";
-            case "repeat": return p.count + " 次";
-            case "if_bool": return p.condition_id || p.samples > 1 ? window.RobanModules.basicStepText(n, project.actions, project.modules) : p.topic;
-            default: return "";
+    function revealFlowCode() {
+        const pane = $("code-pane");
+        pane.querySelector(".flow-line")?.classList.remove("flow-line");
+        if (!pane.clientHeight) return;
+        const offset = result.flowLines.get(flow.step(project, selection()));
+        if (offset === undefined) return;
+        const line = pane.children[mainLine + offset];
+        line.classList.add("flow-line");
+        const bounds = pane.getBoundingClientRect(), rect = line.getBoundingClientRect();
+        // Leave space for both branches and, when possible, the enclosing for.
+        const context = Math.min(3, Math.max(0, Math.floor(pane.clientHeight / rect.height) - 4));
+        if (rect.top < bounds.top + context * rect.height || rect.top + rect.height * 4 > bounds.bottom) {
+            pane.scrollTop += rect.top - bounds.top - context * rect.height;
         }
+    }
+
+    function stepDetail(n) {
+        if (n.type === "start") return "";
+        const summary = window.RobanModules.basicStepText(n, project.actions, project.modules);
+        if (n.type !== "pose") return summary;
+        return summary + " · " + n.params.targets.map(t => "#" + t.joint_id + " " + t.target_deg + "°").join("，");
+    }
+    function blockName(n) {
+        return n.type === "call_module" || n.type === "call_action" ? stepDetail(n) : TYPES[n.type];
+    }
+    function detachedNames() {
+        const names = result.detached.map(blockName);
+        return names.slice(0, 4).join("、") + (names.length > 4 ? "等 " + names.length + " 个积木" : "");
     }
     function updateSequenceSelection() {
         const pane = $("sequence-pane");
@@ -731,9 +1039,10 @@
     }
     function renderSequence() {
         const pane = $("sequence-pane");
-        if (sequenceProject !== project) {
+        const sameOrder = pane.children.length === result.ordered.length &&
+            result.ordered.every((n, i) => pane.children[i].dataset.nodeId === n.id);
+        if (!sameOrder) {
             const focused = pane.contains(document.activeElement) ? document.activeElement.dataset.nodeId : null;
-            sequenceProject = project;
             sequenceRows.clear();
             const fragment = document.createDocumentFragment();
             result.ordered.forEach((n, i) => {
@@ -741,19 +1050,23 @@
                 row.type = "button";
                 row.className = "sequence-row";
                 row.dataset.nodeId = n.id;
-                const label = blockKind(n), detail = stepDetail(n);
                 row.title = "在画布中定位第 " + (i + 1) + " 步";
-                row.setAttribute("aria-label", row.title + "，" + label + (detail ? "，" + detail : ""));
-                row.innerHTML = '<b>' + String(i + 1).padStart(2, "0") + '</b><span>' + esc(label) + '</span><small>' + esc(detail) + '</small>' + icon("fit");
+                row.innerHTML = '<b>' + String(i + 1).padStart(2, "0") + '</b><span></span><small></small>' + icon("fit");
                 row.onclick = () => {
-                    selectBlock(n.id);
-                    graph.focusNode(n.id);
+                    if (selectBlock(n.id)) graph.focusNode(n.id);
                 };
                 fragment.append(row);
                 sequenceRows.set(n.id, row);
             });
             pane.replaceChildren(fragment);
             if (focused) (sequenceRows.get(focused) || pane).focus({preventScroll: true});
+        }
+        for (const n of result.ordered) {
+            const row = sequenceRows.get(n.id);
+            const label = blockKind(n), detail = stepDetail(n);
+            row.setAttribute("aria-label", row.title + "，" + label + (detail ? "，" + detail : ""));
+            row.querySelector("span").textContent = label;
+            row.querySelector("small").textContent = detail;
         }
         updateSequenceSelection();
     }
@@ -779,6 +1092,7 @@
             if (main) pane.scrollTop += main.getBoundingClientRect().top - pane.getBoundingClientRect().top - 6;
             scrollCode = false;
         }
+        revealFlowCode();
     }
     function setOutputCollapsed(collapsed) {
         if (outputCollapsed !== collapsed) {
@@ -789,40 +1103,102 @@
         if (!collapsed && outputTab === "sequence") updateSequenceSelection();
     }
     function output() {
-        result = core.compile(project, {allowUnresolved: true});
         if (result.code !== previousCode) {
             previousCode = result.code;
             const pane = $("code-pane"), lines = result.code.trimEnd().split("\n"), top = pane.scrollTop;
+            mainLine = lines.lastIndexOf("def main():");
             pane.innerHTML = lines.map((l, i) => '<div class="codeline"' + (l === "def main():" ? ' data-main="1"' : '') + '><span class="lineno">' + (i + 1) + '</span><span class="source">' + (lines.length > 1000 ? esc(l) : highlight(l)) + '</span></div>').join("");
             pane.scrollTop = top;
         }
         updateOutputView();
         renderSequence();
         const unbound = result.unresolved.length ? "未选择执行函数：" + result.unresolved.join("、") : "";
-        $("program-status").classList.toggle("needs-function", !!unbound);
-        $("program-status").textContent = unbound || (result.detached.length ? result.detached.length + " 个积木未接入主程序" : "主程序已连接");
+        const status = $("program-status");
+        status.classList.toggle("needs-function", !!unbound || !!result.detached.length);
+        const detached = result.detached.length ? detachedNames() + " 未接入主程序" : "";
+        status.textContent = [unbound, detached].filter(Boolean).join(" · ") || "主程序连线完整";
+        if (result.detached.length) {
+            const locate = document.createElement("button");
+            locate.textContent = "定位";
+            locate.onclick = () => {
+                const i = result.detached.findIndex(n => n.id === selected);
+                const {id} = result.detached[(i + 1) % result.detached.length];
+                if (selectBlock(id)) graph.focusNode(id);
+            };
+            status.append(locate);
+        }
         for (const control of [$("copy-code"), $("export-python")]) {
             control.disabled = !!unbound;
             control.title = unbound || control.getAttribute("aria-label");
         }
-
     }
-    function render(fields = true) {
-        $("project-name").value = project.name; $("block-count").textContent = project.nodes.length + " 个积木";
-        $("undo").disabled = !past.length; $("redo").disabled = !future.length;
-        graph.render(project, selected); output(); if (fields) { shelf(); inspector(); }
+    function render(compiled = core.compile(project, {allowUnresolved: true}), fields = true) {
+        result = compiled;
+        $("project-name").value = project.name;
+        $("block-count").textContent = Array.from(core.walkSteps(project.nodes)).length + " 个积木";
+        $("undo").disabled = !past.length;
+        $("redo").disabled = !future.length;
+        if (fields) graph.render(project, selected, innerPath);
+        else graph.updateValues(project);
+        output();
+        if (fields) { shelf(); inspector(); }
         robotPanel.projectChanged();
+        codeEditor?.view.projectChanged();
     }
     function download(content, filename, type) { const blob = new Blob([content], {type}); const url = URL.createObjectURL(blob), a = document.createElement("a"); a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000); }
     const filename = (name = project.name) => name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 80).replace(/[. ]+$/, "") || "roban_program";
-    function saveFile() { download(JSON.stringify(project, null, 2) + "\n", filename() + ".roban.json", "application/json"); toast("已下载工程文件"); }
+    function readyToSave() {
+        if (!commitEdits()) return false;
+        if (!codeEditor?.view.hasDraft()) return true;
+        if (window.confirm("Python 模块仍有未保存的修改。仅使用工程中已保存的版本？\n取消可返回编辑器保存源码。")) return true;
+        showCodePanel(true);
+        codeEditor.view.focusSource();
+        return false;
+    }
+    function prepareProgram(action) {
+        if (!readyToSave() || result.unresolved.length) return null;
+        const notes = [];
+        if (result.detached.length) notes.push("将跳过未接入主程序的积木：" + detachedNames());
+        function checkSteps(nodes, owner) {
+            nodes.forEach((step, i) => {
+                const keys = core.branchKeys(step.type);
+                if (!keys.length) return;
+                const location = owner + "第 " + (i + 1) + " 步";
+                if (keys.every(key => !core.branchSteps(step, key).length))
+                    notes.push(location + (step.type === "repeat" ? "为空循环" : "的两个分支均跳过"));
+                for (const key of keys) {
+                    if (step.params[key]) checkSteps(step.params[key], location + " / " + core.branchName(step.type, key));
+                }
+            });
+        }
+        checkSteps(result.ordered, "主程序");
+        for (const m of result.usedModules) {
+            if (!m.nodes?.some(n => n.type === "repeat" || n.type === "if_bool")) continue;
+            const steps = core.validateModule(m, project.actions, project.modules).ordered.slice(1);
+            checkSteps(steps, "「" + m.name + "」");
+        }
+        if (notes.length && !window.confirm(notes.join("\n") + "\n继续" + action + "主程序？")) return null;
+        return {project, code: result.code, skipped: result.detached.length ? "，跳过 " + result.detached.length + " 个未连接积木" : ""};
+    }
+    function saveFile() {
+        if (!readyToSave()) return;
+        download(JSON.stringify(project, null, 2) + "\n", filename() + ".roban.json", "application/json");
+        toast("已下载工程文件");
+    }
     function exportPython() {
-        let program;
-        try { program = core.compile(project); } catch (error) { toast(error.message, true); return; }
-        const {code, detached} = program;
-        if (detached.length && !window.confirm("有 " + detached.length + " 个积木未接入主程序。仅导出已连接的部分？")) return;
-        download(code, filename() + ".py", "text/x-python;charset=utf-8"); toast("已导出 Python 程序"); }
-    $("project-name").onchange = e => { const name = e.target.value.trim() || "未命名工程"; change(p => { p.name = name; }); e.target.value = name; };
+        const program = prepareProgram("导出");
+        if (!program) return;
+        download(program.code, filename() + ".py", "text/x-python;charset=utf-8");
+        toast("已导出 Python 主程序" + program.skipped);
+    }
+    bindInput($("project-name"), value => {
+        const name = value.trim() || "未命名工程";
+        change(p => { p.name = name; }, {fields: false, raise: true});
+        $("project-name").value = name;
+    });
+    $("publish-project").onclick = () => {
+        if (readyToSave() && window.confirm("将本页设为此浏览器最近工程？其他标签页会保留各自的恢复副本。")) persist(true);
+    };
     $("new-project").onclick = () => { if (replaceProject(blank("未命名工程"))) { $("project-name").focus(); $("project-name").select(); toast("已新建工程，可用撤销返回"); } };
     $("open-project").onclick = () => $("project-file").click();
     function chooseActionFile(destination) {
@@ -832,12 +1208,17 @@
         input.click();
     }
     function saveImportedGroup(template) {
-        change(p => {
-            const group = window.RobanCourseGroups.matchImport(template, p.modules, p.actions);
-            window.RobanCourseGroups.include(p.modules, group, () => uid("module"));
-        }, {raise: true});
-        shelfQueries.groups = ""; shelfTab = "groups"; shelf();
-        toast("动作组已保存：" + template.name);
+        let imported;
+        shelfQueries.groups = "";
+        shelfTab = "groups";
+        change(p => { imported = window.RobanCourseGroups.importGroup(p, template, () => uid("module")); }, {raise: true});
+        if (!imported.added) shelf();
+        const group = project.modules.find(m => m.id === imported.id);
+        const pending = group.nodes.filter(needsFunction).length;
+        const detail = pending ? " · " + (group.nodes.length - 1) + " 步，" + pending + " 步待绑定" : "";
+        toast((imported.added ? "动作组已保存：" : "相同动作组已存在：") + group.name + detail);
+        const row = Array.from($("shelf").querySelectorAll(".saved-group")).find(r => r.dataset.moduleId === imported.id);
+        row?.scrollIntoView({block: "nearest"});
     }
     function importTrackData(tracks, name, source, destination) {
         core.validateTrackStructure(tracks);
@@ -891,7 +1272,7 @@
             }
             if (!actionOnly) {
                 if (!data || !Object.hasOwn(data, "version")) throw new Error("请选择 .roban.json 工程文件。动作文件可从资源库导入。");
-                if (replaceProject(data)) toast("已打开工程");
+                if (replaceProject(data, file.name)) toast("已打开工程");
                 return;
             }
             if (data && Object.hasOwn(data, "tracks") && Object.hasOwn(data, "schema_version"))
@@ -915,17 +1296,28 @@
         };
     }
     $("toggle-output").onclick = () => setOutputCollapsed(!outputCollapsed);
-    $("copy-code").onclick = async () => { try { if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(result.code);
-            else { const el = document.createElement("textarea"); el.value = result.code; document.body.append(el); el.select(); const ok = document.execCommand("copy"); el.remove(); if (!ok) throw Error(); }
-            toast("已复制完整 Python 程序"); } catch { toast("浏览器未允许复制，可使用“导出 Python”", true); } };
+    $("copy-code").onclick = async () => {
+        const program = prepareProgram("复制");
+        if (!program) return;
+        try {
+            if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(program.code);
+            else { const el = document.createElement("textarea"); el.value = program.code; document.body.append(el); el.select(); const ok = document.execCommand("copy"); el.remove(); if (!ok) throw Error(); }
+            toast("已复制 Python 主程序" + program.skipped);
+        } catch { toast("浏览器未允许复制，可使用“导出 Python”", true); }
+    };
     document.addEventListener("keydown", e => {
         if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
         if (e.key === "Escape" && !$("model-settings-panel").hidden) {
             e.preventDefault(); settingsView.close(); return;
         }
         if (e.target.closest("#myblock-editor, #model-settings-panel")) return;
+        if (e.key === "Escape" && insertTarget) {
+            e.preventDefault();
+            selectBlock(selected, innerPath);
+            return;
+        }
         const editing = e.target.closest("input,textarea,select,[contenteditable=true]");
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); if (editing) e.target.blur(); saveFile(); return; }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); saveFile(); return; }
         if (editing) return;
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); if (e.shiftKey) restore(future, past); else restore(past, future); }
         else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); restore(future, past); }
@@ -940,7 +1332,19 @@
     const robotPanel = window.RobanRobotPanel.mount({
         getProject: () => project,
         getProgram: () => result,
+        prepareRun: () => prepareProgram("运行")?.project,
         setExecuting: id => graph.setExecuting(id)
     });
-    render(); if (!loadIssue) persist(); else toast(loadIssue, true);
+    render();
+    if (loadIssue) { saveStatus(); toast(loadIssue, true); }
+    else {
+        persist();
+        const draft = session.readDraft();
+        if (typeof draft?.source === "string" && typeof draft.description === "string" &&
+            (draft.moduleId === null || project.modules.some(m => m.id === draft.moduleId && m.kind === "python"))) {
+            openModule(draft.moduleId, null, "python", draft);
+            saveStatus();
+            toast("已恢复本页未保存的源码，请核对后保存到工程");
+        }
+    }
 })();

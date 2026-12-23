@@ -22,7 +22,8 @@ FRONTEND = BACKEND.parent / "frontend"
 STATIC = frozenset(("index.html" , "core.js" , "python-guard.js" , "python-robot.js" , "studio.js" , "actions.js" , "graph.js" ,
                     "presets.js" , "course-data.js" , "course-examples.js" , "course-sources.js" , "course-groups.js" , "robot-panel.js" , "studio.css" , "graph.css" ,
                     "actions.css" , "robot-panel.css" , "modules.js" , "modules.css" , "fields.css" ,
-                    "motion-cover.webp" , "program.js" , "controls.js" , "model.js" , "agent.js" , "agent.css" , "examples.js"))
+                    "motion-cover.webp" , "program.js" , "controls.js" , "model.js" , "agent.js" , "agent.css" , "examples.js" ,
+                    "project-session.js" , "flow.js" , "flow-card.js"))
 MAX_PROJECT_BYTES = 4 * 1024 * 1024
 ACTIVE = {"connecting" , "uploading" , "running" , "stopping" , "unknown"}
 

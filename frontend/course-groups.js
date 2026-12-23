@@ -35,7 +35,10 @@
     function include(modules, template, newId) {
         const existing = modules.find(m => m.kind !== "python" && m.courseId === template.courseId);
         if (existing) return existing.id;
-        const id = newId();
+        return addGroup(modules, template, newId());
+    }
+
+    function addGroup(modules, template, id) {
         const sequence = [{type: "start", params: {}}, ...template.steps];
         const nodes = sequence.map(({type, params}, index) => ({
             id: "step_" + index, type, params: structuredClone(params), x: 40 + 196 * index, y: 80
@@ -85,16 +88,35 @@
         }
         section.entries.push(entry);
     }
-    function matchImport(template, modules, actions) {
+    function catalogue(modules) {
+        const projectGroups = modules.filter(m => m.courseId && m.kind !== "python");
+        const byCourse = new Map();
+        for (const module of projectGroups) {
+            if (!byCourse.has(module.courseId)) byCourse.set(module.courseId, []);
+            byCourse.get(module.courseId).push(module);
+        }
+        const builtins = new Set(sections.flatMap(section => section.entries.map(entry => entry.courseId)));
+        const groups = [{label: "工程动作组", entries: projectGroups.filter(m => !builtins.has(m.courseId))}];
+        for (const {label, entries} of sections) {
+            groups.push({label, entries: entries.flatMap(template => byCourse.get(template.courseId) || [template])});
+        }
+        return groups;
+    }
+
+    // Insertion shares an edited definition. Import must preserve the actual file.
+    function importGroup(project, template, newId) {
+        const {modules, actions} = project;
         const layout = steps => JSON.stringify(steps.map(({type, params}) => [type, params]));
         const expected = layout(template.steps);
         const file = template.source?.split("/").pop();
-        const builtin = sections.flatMap(s => s.entries).find(g => g.courseId === template.courseId ||
-            (g.name === template.name && g.source.split("/").pop() === file && layout(g.steps) === expected));
-        if (builtin) return builtin;
-        const saved = modules.find(m => m.kind !== "python" && m.courseId && m.name === template.name &&
-            m.source === template.source && layout(window.RobanCore.validateModule(m, actions).ordered.slice(1)) === expected);
-        return saved ? {...template, courseId: saved.courseId} : template;
+        const builtin = sections.flatMap(s => s.entries).find(g => g.name === template.name &&
+            (g.courseId === template.courseId || g.source?.split("/").pop() === file) && layout(g.steps) === expected);
+        const group = builtin || template;
+        const saved = modules.find(m => m.kind !== "python" && m.courseId && m.name === group.name &&
+            (m.courseId === group.courseId || m.source === group.source) && m.originalSource === group.originalSource &&
+            layout(window.RobanCore.validateModule(m, actions, modules).ordered.slice(1)) === expected);
+        if (saved) return {id: saved.id, added: false};
+        return {id: addGroup(modules, group, newId()), added: true};
     }
-    window.RobanCourseGroups = {sections, fromAction, include, matchImport};
+    window.RobanCourseGroups = {sections, catalogue, fromAction, include, importGroup};
 })();

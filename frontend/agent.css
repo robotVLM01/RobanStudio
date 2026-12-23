@@ -104,6 +104,7 @@
 .agent-draft-heading, .agent-draft-actions { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 7px; }
 .agent-draft-heading strong { font: 630 1rem/1.5 var(--font); overflow-wrap: anywhere; }
 .agent-draft-state { color: var(--sub); font-size: 12px; }
+.agent-stale { width: 100%; color: var(--danger); font-size: .8125rem; }
 .agent-draft-actions { justify-content: flex-end; position: sticky; bottom: 0; background: var(--panel); padding-block: 5px; }
 .agent-comparison, .agent-diff { min-width: 0; }
 .agent-diff summary { color: var(--ink); font-weight: 600; font-size: 13px; cursor: pointer; }

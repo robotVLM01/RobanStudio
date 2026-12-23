@@ -10,8 +10,8 @@
         move_joint: {title: "关节转到", icon: '<circle cx="5" cy="15" r="2"/><circle cx="10" cy="9" r="2"/><path d="m6.2 13.4 2.5-2.9m2.9-2.7 3.8-4.3 2.1 1.7-1.8 2.2M3 18h7"/>'},
         pose: {title: "同步姿态", icon: '<path d="M5 3v4m0 4v6m5-14v8m0 4v2m5-14v2m0 4v8"/><circle cx="5" cy="9" r="2"/><circle cx="10" cy="13" r="2"/><circle cx="15" cy="7" r="2"/>'},
         wait: {title: "等待", icon: '<circle cx="10" cy="10" r="7"/><path d="M10 5.8v4.7l3 1.8"/>'},
-        repeat: {title: "重复模块", icon: '<path d="M3 9a7 7 0 1 1 0 5M3 4v5h5"/>'},
-        if_bool: {title: "感知条件", icon: '<path d="m10 2 8 8-8 8-8-8zM10 6v5m0 3h.01"/>'},
+        repeat: {title: "循环", icon: '<path d="M3 9a7 7 0 1 1 0 5M3 4v5h5"/>'},
+        if_bool: {title: "如果…否则", icon: '<path d="m10 2 8 8-8 8-8-8zM10 6v5m0 3h.01"/>'},
         call_module: {title: "调用模块", icon: '<path d="M2 5h6v10H2zm10 0h6v10h-6zM8 10h4"/>'},
         call_action: {title: "调用动作", icon: '<path d="m10 2.8 7.4 4.3v6.1l-7.4 4-7.4-4V7.1zM2.9 7.1l7.1 4 7.1-4M10 11.1v6.1"/>'}
     };
@@ -26,6 +26,12 @@
         const element = document.createElementNS(SVG_NS, tag);
         for (const [name, value] of Object.entries(attrs || {})) element.setAttribute(name, value);
         return element;
+    }
+
+    function icon(type) {
+        const el = svg("svg", {class: "rg-icon", viewBox: "0 0 20 20", "aria-hidden": "true"});
+        el.innerHTML = TYPES[type]?.icon || "";
+        return el;
     }
 
     function number(value, fallback = 0) {
@@ -43,18 +49,11 @@
             case "start": return ["程序入口"];
             case "move_joint": return ["#" + (p.joint_id ?? "—") + "  →  " + (p.target_deg ?? "—") + "°", seconds(p.duration_ms)];
             case "pose": return [(p.targets || []).length + " 个关节", seconds(p.duration_ms)];
-            case "repeat": return [p.count + " 次", modules.find(m => m.id === p.module_id)?.name || "跳过"];
-            case "if_bool": {
-                const source = p.topic || modules.find(m => m.id === p.condition_id)?.name;
-                return [source, p.condition_id || p.samples > 1
-                    ? (p.consecutive ?? 1) + " / " + (p.samples ?? 1) + " 次"
-                    : seconds(p.timeout_ms) + " 超时"];
-            }
             case "wait": return [seconds(p.duration_ms)];
-            case "call_module": return [modules.find(m => m.id === p.module_id)?.name || "选择模块"];
+            case "call_module": return [window.RobanControls.resourceName(modules, modules.find(m => m.id === p.module_id))];
             case "call_action": {
                 const action = actions.find(item => item.id === p.action_id);
-                return [action ? action.name : "选择动作"];
+                return [action ? window.RobanControls.resourceName(actions, action) : "选择动作"];
             }
             default: return [];
         }
@@ -69,6 +68,66 @@
         const middleX = (a.x + b.x) / 2;
         return "M " + a.x + " " + a.y + " C " + (a.x + distance) + " " + a.y + ", " + (a.x + distance) + " " + middleY + ", " + middleX + " " + middleY +
             " S " + (b.x - distance) + " " + b.y + ", " + b.x + " " + b.y;
+    }
+
+    // Short forward edges stay direct. For a skipped card or a return edge,
+    // reserve a clear horizontal lane above or below the intervening cards.
+    function route(a, b, boxes, lanes) {
+        const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x);
+        if (b.x >= a.x && right - left < WIDTH) return pathBetween(a, b);
+        const top = Math.min(a.y, b.y), bottom = Math.max(a.y, b.y);
+        const across = boxes.filter(p => p.x < right && p.x + p.width > left);
+        if (b.x >= a.x && !across.some(p => p.y < bottom + 8 && p.y + p.height > top - 8)) return pathBetween(a, b);
+        const out = a.x + 10, into = b.x - 10;
+        const occupied = lanes.filter(l => l.right > left && l.left < right);
+        function clear(y) {
+            return !across.some(p => y > p.y - 18 && y < p.y + p.height + 18) &&
+                !occupied.some(l => Math.abs(y - l.y) < 20);
+        }
+        let lane = (a.y + b.y) / 2;
+        if (bottom - top < HEIGHT + 40 || !clear(lane)) {
+            // Adjacent ports in a narrow gap need to turn in opposite directions.
+            const neighbor = occupied.find(l => Math.abs(l.into - out) < 16 || Math.abs(l.out - into) < 16);
+            const candidates = [top - PORT_Y - 24, bottom + PORT_Y + 24];
+            for (const p of across) candidates.push(p.y - 24, p.y + p.height + 24);
+            for (const l of occupied) candidates.push(l.y - 24, l.y + 24);
+            const score = y => Math.abs(y - lane) + (neighbor && (y < lane) === (neighbor.y < lane) ? 96 : 0);
+            lane = candidates.filter(clear).sort((u, v) => score(u) - score(v))[0] ?? candidates[0];
+        }
+        lanes.push({left, right, out, into, y: lane});
+        const direction = Math.sign(into - out);
+        const rise = Math.sign(lane - a.y), fall = Math.sign(lane - b.y);
+        return [
+            "M", a.x, a.y, "Q", out, a.y, out, a.y + rise * 12,
+            "V", lane - rise * 12, "Q", out, lane, out + direction * 12, lane,
+            "H", into - direction * 12, "Q", into, lane, into, lane - fall * 12,
+            "V", b.y + fall * 12, "Q", into, b.y, b.x, b.y
+        ].join(" ");
+    }
+
+    // Saved coordinates describe the original uniform grid. Stretch each
+    // occupied row/column once, and invert the same mapping for pointer drops.
+    function axis(spans, size) {
+        const extras = new Map();
+        for (const [start, length] of spans) {
+            if (length > size) extras.set(start, Math.max(extras.get(start) || 0, length - size));
+        }
+        function project(value) {
+            let result = value;
+            for (const [start, extra] of extras)
+                result += extra * Math.min(1, Math.max(0, (value - start) / size));
+            return result;
+        }
+        const points = [...extras.keys()].flatMap(start => [start, start + size]).sort((a, b) => a - b);
+        const mapped = points.map(project);
+        function invert(value) {
+            if (!points.length || value <= mapped[0]) return value;
+            const i = mapped.findIndex(p => p >= value);
+            if (i < 0) return value - mapped.at(-1) + points.at(-1);
+            const t = (value - mapped[i - 1]) / (mapped[i] - mapped[i - 1]);
+            return points[i - 1] + t * (points[i] - points[i - 1]);
+        }
+        return {project, invert};
     }
 
     let instance = 0;
@@ -95,7 +154,10 @@
         lines.append(wires, draft);
         const cardLayer = html("div", "rg-cards");
         world.append(lines, cardLayer);
-        viewport.append(world);
+        const cut = html("button", "rg-cut");
+        cut.type = "button";
+        cut.hidden = true;
+        viewport.append(world, cut);
         container.append(viewport);
 
         let project = {nodes: [], edges: [], actions: []};
@@ -103,7 +165,9 @@
         let executing = null;
         let nodesById = new Map();
         let cards = new Map();
-        let scale = 1, panX = 0, panY = 0, fitted = true;
+        const collapsed = new Set(), layout = new Map();
+        let selectionPath = [], draggingStep = null;
+        let scale = 1, panX = 0, panY = 0, fitted = true, overview = 1;
         let fitOnRender = true;
         let connecting = null, lastPoint = null, gesture = null, chosenEdge = null;
         let frames = [];
@@ -121,18 +185,28 @@
             world.style.transform = "translate(" + panX + "px," + panY + "px) scale(" + scale + ")";
         }
 
-        function fit() {
+        function fit(revealId) {
             const w = viewport.clientWidth, h = viewport.clientHeight;
             if (w < 2 || h < 2) { fitOnRender = true; return; }
             let minX = 0, maxX = WIDTH, minY = 0, maxY = HEIGHT;
             if (project.nodes.length) {
-                minX = Math.min(...project.nodes.map(n => number(n.x)));
-                minY = Math.min(...project.nodes.map(n => number(n.y)));
-                maxX = Math.max(...project.nodes.map(n => number(n.x) + WIDTH));
-                maxY = Math.max(...project.nodes.map(n => number(n.y) + HEIGHT));
+                const boxes = project.nodes.map(cardPosition);
+                minX = Math.min(...boxes.map(b => b.x));
+                minY = Math.min(...boxes.map(b => b.y));
+                maxX = Math.max(...boxes.map(b => b.x + b.width));
+                maxY = Math.max(...boxes.map(b => b.y + b.height));
+            }
+            if (project.edges.length) {
+                const bounds = wires.getBBox();
+                minX = Math.min(minX, bounds.x);
+                minY = Math.min(minY, bounds.y);
+                maxX = Math.max(maxX, bounds.x + bounds.width);
+                maxY = Math.max(maxY, bounds.y + bounds.height);
             }
             const border = Math.min(42, w * .063, h * .12);
-            scale = Math.min(1, Math.max(.15, Math.min((w - 2 * border) / (maxX - minX), (h - 2 * border) / (maxY - minY))));
+            overview = Math.min(1, (w - 2 * border) / (maxX - minX), (h - 2 * border) / (maxY - minY));
+            if (revealId && overview < .65) return focusNode(revealId);
+            scale = overview;
             panX = (w - (maxX - minX) * scale) / 2 - minX * scale;
             panY = (h - (maxY - minY) * scale) / 2 - minY * scale;
             fitted = true;
@@ -142,7 +216,7 @@
         }
 
         function zoomBy(factor, localX = viewport.clientWidth / 2, localY = viewport.clientHeight / 2) {
-            const next = Math.min(2.5, Math.max(.15, scale * Number(factor)));
+            const next = Math.min(2.5, Math.max(Math.min(.15, overview), scale * Number(factor)));
             if (!Number.isFinite(next) || next === scale) return;
             const ratio = next / scale;
             panX = localX - (localX - panX) * ratio;
@@ -153,33 +227,70 @@
             notifyZoom();
         }
 
+        function axes(excludeId) {
+            const flows = project.nodes.filter(n => n.id !== excludeId && layout.get(n.id).width > WIDTH);
+            return {
+                x: axis(flows.map(n => [n.x, layout.get(n.id).width]), WIDTH),
+                y: axis(flows.map(n => [n.y, layout.get(n.id).height]), HEIGHT)
+            };
+        }
+
+        function placeCards() {
+            layout.clear();
+            for (const [id, card] of cards) {
+                const width = card.offsetWidth, height = card.offsetHeight;
+                layout.set(id, {width, height, port: PORT_Y + (height - HEIGHT) / 2});
+            }
+            const {x, y} = axes();
+            for (const node of project.nodes) {
+                const box = layout.get(node.id), card = cards.get(node.id);
+                box.x = x.project(node.x);
+                box.y = y.project(node.y + HEIGHT / 2) - box.height / 2;
+                card.style.left = box.x + "px";
+                card.style.top = box.y + "px";
+                card.style.setProperty("--port-y", box.port - 1 + "px");
+            }
+        }
+
+        function logicalPosition(point, excludeId) {
+            const {x, y} = axes(excludeId);
+            return {x: Math.round(x.invert(point.x)), y: Math.round(y.invert(point.y + HEIGHT / 2) - HEIGHT / 2)};
+        }
+
         function cardPosition(node) {
-            if (gesture && gesture.type === "move" && gesture.nodeId === node.id && gesture.current) return gesture.current;
-            return {x: number(node.x), y: number(node.y)};
+            const box = layout.get(node.id);
+            if (gesture?.type === "move" && gesture.nodeId === node.id && gesture.current) return {...box, ...gesture.current};
+            return box;
         }
 
         function focusNode(id) {
             const node = nodesById.get(id);
             const w = viewport.clientWidth, h = viewport.clientHeight;
             if (!node || !w || !h) return;
-            const position = cardPosition(node);
-            // An overview can shrink a long program to 15%. Reveal one readable card.
+            const box = cardPosition(node), card = cards.get(id);
+            const inner = card.querySelector(".rg-inner-selected");
+            const control = inner?.matches("button") ? inner : (inner || card).querySelector(".rg-card-body, .rg-flow-nested");
+            const offset = (control.getBoundingClientRect().top - card.getBoundingClientRect().top) / scale;
+            // A very tall loop should reveal the selected row at a readable
+            // scale. Explicit Fit still gives an overview of the full program.
             const margin = Math.min(24, w * .06, h * .08);
-            scale = Math.min(Math.max(scale, 1), (w - 2 * margin) / WIDTH, (h - 2 * margin) / HEIGHT);
-            panX = w / 2 - (position.x + WIDTH / 2) * scale;
-            panY = h / 2 - (position.y + HEIGHT / 2) * scale;
+            scale = Math.min(Math.max(scale, 1), (w - 2 * margin) / box.width, Math.max(1, (h - 2 * margin) / box.height));
+            const half = Math.min(box.height / 2, (h / 2 - margin) / scale);
+            const center = Math.max(half, Math.min(box.height - half, offset + control.offsetHeight / 2));
+            panX = w / 2 - (box.x + box.width / 2) * scale;
+            panY = h / 2 - (box.y + center) * scale;
             fitted = false;
             fitOnRender = false;
             applyView();
             notifyZoom();
-            cards.get(id).querySelector(".rg-card-body").focus({preventScroll: true});
+            control.focus({preventScroll: true});
         }
 
         function anchor(connection) {
             const node = nodesById.get(connection.id);
             if (!node) return null;
             const p = cardPosition(node);
-            return {x: p.x + (connection.side === "out" ? WIDTH + 4 : -5), y: p.y + PORT_Y};
+            return {x: p.x + (connection.side === "out" ? p.width + 4 : -5), y: p.y + p.port};
         }
 
         function updateDraft() {
@@ -215,24 +326,31 @@
 
         function drawEdges() {
             const fragment = document.createDocumentFragment();
-            for (const edge of project.edges || []) {
-                const a = anchor({id: edge.from, side: "out"}), b = anchor({id: edge.to, side: "in"});
-                if (!a || !b) continue;
+            const boxes = project.nodes.map(cardPosition), lanes = [];
+            cut.hidden = !chosenEdge;
+            for (const [id, card] of cards)
+                card.classList.toggle("rg-endpoint", id === chosenEdge?.from || id === chosenEdge?.to);
+            // Give forward connections the inner lanes. Return paths then cross
+            // near a port rather than through the middle of a selectable wire.
+            const edges = project.edges.map(edge => ({edge,
+                a: anchor({id: edge.from, side: "out"}), b: anchor({id: edge.to, side: "in"})
+            }));
+            edges.sort((u, v) => Number(u.a.x > u.b.x) - Number(v.a.x > v.b.x));
+            for (const {edge, a, b} of edges) {
                 const active = chosenEdge && chosenEdge.from === edge.from && chosenEdge.to === edge.to;
                 const group = svg("g", {class: "rg-connection" + (active ? " rg-chosen" : "")});
-                const d = pathBetween(a, b);
+                const d = route(a, b, boxes, lanes);
                 const fromTitle = cards.get(edge.from).querySelector(".rg-card-body").title;
                 const toTitle = cards.get(edge.to).querySelector(".rg-card-body").title;
                 const hit = svg("path", {d, class: "rg-wire-hit", role: "button", tabindex: 0, "aria-label": "选择连线，从" + fromTitle + "到" + toTitle});
                 const wire = svg("path", {d, class: "rg-wire", "marker-end": "url(#rg-" + (active ? "active" : "wire") + "-" + id + ")"});
-                group.append(hit, wire);
+                group.append(svg("path", {d, class: "rg-bridge"}), hit, wire);
                 const selectEdge = event => {
                     event.stopPropagation();
                     setConnection(null);
                     chosenEdge = edge;
                     drawEdges();
-                    const btn = wires.querySelector(".rg-cut");
-                    if (btn) btn.focus({preventScroll: true});
+                    cut.focus({preventScroll: true});
                 };
                 const disconnect = event => {
                     event.preventDefault();
@@ -248,14 +366,10 @@
                     else if (event.key === "Delete") disconnect(event);
                 });
                 if (active) {
-                    const cut = svg("g", {class: "rg-cut", role: "button", tabindex: 0, "aria-label": "断开连接"});
-                    const middle = b.x < a.x && Math.abs(b.y - a.y) < 92 ? Math.min(a.y, b.y) - 88 : (a.y + b.y) / 2;
-                    cut.setAttribute("transform", "translate(" + (a.x + b.x) / 2 + " " + middle + ")");
-                    cut.append(svg("circle", {r: 11}), svg("path", {d: "m-3.2 -3.2 6.4 6.4m0 -6.4 -6.4 6.4"}));
-                    const title = svg("title"); title.textContent = "断开连接"; cut.append(title);
-                    cut.addEventListener("click", disconnect);
-                    cut.addEventListener("keydown", event => { if (event.key === "Enter" || event.key === " " || event.key === "Delete") disconnect(event); });
-                    group.append(cut);
+                    cut.textContent = "断开连接 · " + api.blockName(nodesById.get(edge.from)) + " → " + api.blockName(nodesById.get(edge.to));
+                    cut.title = fromTitle + " → " + toTitle;
+                    cut.onclick = disconnect;
+                    cut.onkeydown = event => { if (event.key === "Delete") disconnect(event); };
                 }
                 fragment.append(group);
             }
@@ -275,26 +389,17 @@
             return port;
         }
 
-        function makeCard(node) {
-            const def = TYPES[node.type] || {title: node.type, icon: ""};
-            const card = html("div", "rg-card rg-" + (TYPES[node.type] ? node.type : "unknown"));
-            card._nodeId = node.id; card.dataset.nodeId = String(node.id);
-            card.classList.toggle("rg-selected", node.id === selected);
-            card.classList.toggle("rg-executing", node.id === executing);
-            const p = cardPosition(node);
-            card.style.left = p.x + "px"; card.style.top = p.y + "px";
+        function ordinaryBlock(node) {
+            const def = TYPES[node.type];
             const main = html("button", "rg-card-body");
             main.type = "button";
-            main.setAttribute("aria-pressed", node.id === selected ? "true" : "false");
             const header = html("span", "rg-card-head");
-            const icon = svg("svg", {class: "rg-icon", viewBox: "0 0 20 20", "aria-hidden": "true"});
-            icon.innerHTML = def.icon;
             const label = html("span", "rg-label");
             const module = node.type === "call_module" && project.modules?.find(m => m.id === node.params.module_id);
             const course = module?.courseId && module.kind !== "python" ? module : null;
             const python = module?.kind === "python";
-            label.textContent = course || python ? module.name : def.title;
-            header.append(icon, label);
+            label.textContent = course || python ? window.RobanControls.resourceName(project.modules, module) : def.title;
+            header.append(icon(node.type), label);
             const meta = html("span", "rg-meta");
             const params = course ? ["动作组 · " + (course.nodes.length - 1) + " 步"] : python ? ["Python 函数"] :
                 blockText(node, project.actions || [], project.modules || []);
@@ -308,18 +413,88 @@
             main.addEventListener("click", event => {
                 if (event.detail === 0 && api.onSelect) api.onSelect(node.id);
             });
+            return main;
+        }
+
+        function toggle({id, path}) {
+            if (!api.onSelect(id, path)) return;
+            const key = JSON.stringify([id, path]);
+            if (collapsed.has(key)) collapsed.delete(key);
+            else collapsed.add(key);
+            render(project, selected, selectionPath, true);
+            fit(id);
+            const owner = path.length ? cards.get(id).querySelector(".rg-inner-selected") : cards.get(id);
+            owner?.querySelector(".rg-flow-fold")?.focus({preventScroll: true});
+        }
+
+        function makeCard(node) {
+            const card = html("div", "rg-card rg-" + node.type);
+            card._nodeId = node.id; card.dataset.nodeId = String(node.id);
+            card.classList.toggle("rg-executing", node.id === executing);
+            if (window.RobanCore.branchKeys(node.type).length) {
+                card.classList.add("rg-container");
+                const flow = window.RobanFlowCard.build(node, project, {api, icon, collapsed, toggle});
+                card.append(flow.card);
+                card._refresh = flow.refresh;
+            } else card.append(ordinaryBlock(node));
+            const main = card.querySelector(".rg-card-body");
             main.addEventListener("keydown", event => {
                 if (event.key === "Enter" && event.shiftKey && api.onEdit) {
                     event.preventDefault(); api.onEdit(node.id);
                 }
             });
-            card.append(main);
             if (node.type !== "start") card.append(makePort(node, "in", main.title));
             card.append(makePort(node, "out", main.title));
             return card;
         }
 
-        function render(next, selectedId) {
+        function markSelection() {
+            for (const [id, card] of cards) {
+                card.classList.toggle("rg-selected", id === selected);
+                card.querySelector(".rg-card-body").setAttribute("aria-pressed", String(id === selected && !selectionPath.length));
+                for (const row of card.querySelectorAll("[data-step]")) {
+                    const active = id === selected && window.RobanFlow.samePath(row._location.path, selectionPath);
+                    row.classList.toggle("rg-inner-selected", active);
+                    const control = row.matches("button") ? row : row.querySelector(".rg-flow-nested");
+                    control.setAttribute("aria-pressed", String(active));
+                }
+            }
+        }
+
+        // Committing a field can happen between pointerdown and click. Keep the
+        // controls mounted until the structure of a branch actually changes.
+        function updateValues(next) {
+            project = next;
+            for (const node of project.nodes) {
+                const previous = nodesById.get(node.id);
+                nodesById.set(node.id, node);
+                if (JSON.stringify(previous.params) === JSON.stringify(node.params)) continue;
+                const card = cards.get(node.id);
+                if (card._refresh) {
+                    card._refresh(next);
+                    const title = card.querySelector(".rg-card-body").title;
+                    for (const port of card.querySelectorAll(".rg-port"))
+                        port.setAttribute("aria-label", title + (port.dataset.side === "in" ? "的输入端" : "的输出端"));
+                } else {
+                    const replacement = makeCard(node);
+                    card.replaceWith(replacement);
+                    cards.set(node.id, replacement);
+                }
+            }
+            placeCards();
+            markSelection();
+            drawEdges();
+            if (fitted) fit();
+        }
+
+        function render(next, selectedId, path = [], rebuild = false) {
+            selected = selectedId;
+            selectionPath = path;
+            for (let i = 0; i < path.length; i += 2) {
+                const unfolded = collapsed.delete(JSON.stringify([selected, path.slice(0, i)]));
+                if (unfolded) rebuild = true;
+            }
+            if (next === project && !rebuild) { markSelection(); return; }
             if (next !== project) {
                 if (gesture && viewport.hasPointerCapture(gesture.pointer)) viewport.releasePointerCapture(gesture.pointer);
                 gesture = null;
@@ -329,26 +504,34 @@
                 frames = [];
             }
             project = next || {nodes: [], edges: [], actions: []};
-            selected = selectedId;
             nodesById = new Map(project.nodes.map(n => [n.id, n]));
             cards = new Map();
             const focused = document.activeElement;
             const focusData = focused && cardLayer.contains(focused) && {
-                id: focused.closest(".rg-card")?._nodeId, side: focused.dataset.side
+                id: focused.closest(".rg-card")?._nodeId, side: focused.dataset.side,
+                count: focused.matches(".rg-count"), row: focused.closest("[data-step]")?._location.path
             };
             const fragment = document.createDocumentFragment();
             for (const n of project.nodes) {
                 const el = makeCard(n); cards.set(n.id, el); fragment.append(el);
             }
             cardLayer.replaceChildren(fragment);
-            if (focusData && cards.has(focusData.id)) {
-                const el = cards.get(focusData.id).querySelector(focusData.side ? ".rg-" + focusData.side : ".rg-card-body");
+            markSelection();
+            placeCards();
+            const restoreCount = focusData?.count && focusData.id === selected &&
+                window.RobanFlow.samePath(focusData.row || [], selectionPath);
+            if (focusData && cards.has(focusData.id) && (!focusData.count || restoreCount)) {
+                const card = cards.get(focusData.id);
+                const row = focusData.row && Array.from(card.querySelectorAll("[data-step]")).find(el =>
+                    window.RobanFlow.samePath(el._location.path, focusData.row));
+                const el = restoreCount ? (row || card).querySelector(".rg-count") :
+                    row || card.querySelector(focusData.side ? ".rg-" + focusData.side : ".rg-card-body");
                 if (el) el.focus({preventScroll: true});
             }
             if (chosenEdge && !project.edges.some(e => e.from === chosenEdge.from && e.to === chosenEdge.to)) chosenEdge = null;
             if (connecting) setConnection(nodesById.has(connecting.id) ? connecting : null);
             drawEdges();
-            if (fitOnRender && project.nodes.length) fit();
+            if ((fitOnRender || fitted) && project.nodes.length) fit(selectionPath.length ? selected : null);
         }
 
         function portInfo(el) {
@@ -363,7 +546,8 @@
 
         viewport.addEventListener("pointerdown", event => {
             if (gesture || (event.button !== 0 && event.button !== 1)) return;
-            if (event.target.closest(".rg-connection") && event.button !== 1) return;
+            if (event.target.closest(".rg-connection, .rg-cut, .rg-flow input, .rg-flow button:not(.rg-card-body), [data-step]") &&
+                event.button !== 1) return;
             const port = portInfo(event.target);
             const card = event.target.closest(".rg-card");
             const common = {pointer: event.pointerId, x: event.clientX, y: event.clientY, dragged: false};
@@ -375,9 +559,9 @@
             } else if (card && event.button === 0) {
                 const node = nodesById.get(card._nodeId);
                 chosenEdge = null; setConnection(null); drawEdges();
+                if (api.onSelect && !api.onSelect(node.id)) return;
                 gesture = {...common, type: "move", nodeId: node.id, start: cardPosition(node)};
                 capture(event);
-                if (api.onSelect) api.onSelect(node.id);
             } else {
                 chosenEdge = null; setConnection(null); drawEdges();
                 gesture = {...common, type: "pan", px: panX, py: panY};
@@ -401,6 +585,8 @@
                 const card = cards.get(gesture.nodeId);
                 card.style.left = pos.x + "px"; card.style.top = pos.y + "px";
                 card.classList.add("rg-moving");
+                if (nodesById.get(gesture.nodeId).type !== "start")
+                    dropTarget(document.elementFromPoint(event.clientX, event.clientY), event.clientY);
                 drawEdges();
             }
         });
@@ -424,10 +610,18 @@
             if (previous.type === "move") {
                 if (previous.dragged && previous.current) {
                     fitted = false; frames = [];
-                    if (api.onMove) api.onMove(previous.nodeId, previous.current.x, previous.current.y);
+                    const dest = dropTarget(document.elementFromPoint(event.clientX, event.clientY), event.clientY);
+                    clearDrop();
+                    if (dest && nodesById.get(previous.nodeId).type !== "start") {
+                        if (!api.onMoveInto({id: previous.nodeId, path: []}, dest)) render(project, selected, selectionPath, true);
+                    } else {
+                        const point = logicalPosition(previous.current, previous.nodeId);
+                        if (api.onMove) api.onMove(previous.nodeId, point.x, point.y);
+                    }
                     cards.get(previous.nodeId)?.classList.remove("rg-moving");
                 } else {
                     const last = frames[0], now = performance.now();
+                    if (scale < .65 && cards.get(previous.nodeId).classList.contains("rg-container")) focusNode(previous.nodeId);
                     if (last && now - last.time < 450 && last.id === previous.nodeId &&
                         Math.hypot(event.clientX - last.x, event.clientY - last.y) < 10) {
                         frames = [];
@@ -440,7 +634,8 @@
         viewport.addEventListener("pointercancel", event => {
             if (!gesture || event.pointerId !== gesture.pointer) return;
             gesture = null; setConnection(null); viewport.classList.remove("rg-panning");
-            render(project, selected);
+            clearDrop();
+            render(project, selected, selectionPath, true);
         });
         viewport.addEventListener("keydown", event => {
             if (event.key === "Escape") { setConnection(null); chosenEdge = null; drawEdges(); }
@@ -450,17 +645,57 @@
             const bounds = viewport.getBoundingClientRect();
             zoomBy(event.deltaY < 0 ? 1.12 : 1 / 1.12, event.clientX - bounds.left, event.clientY - bounds.top);
         }, {passive: false});
+        function clearDrop() {
+            for (const el of cardLayer.querySelectorAll(".rg-over, .rg-before, .rg-after"))
+                el.classList.remove("rg-over", "rg-before", "rg-after");
+        }
+        function dropTarget(target, clientY) {
+            clearDrop();
+            const region = target?.closest(".rg-branch");
+            if (!region || !cardLayer.contains(region)) return null;
+            region.classList.add("rg-over");
+            const row = target.closest("[data-step]");
+            if (row?.parentElement !== region) return region._destination;
+            const bounds = row.getBoundingClientRect();
+            const after = clientY > bounds.top + bounds.height / 2;
+            row.classList.add(after ? "rg-after" : "rg-before");
+            return {...region._destination, index: Number(row.dataset.step) + Number(after)};
+        }
+        viewport.addEventListener("dragstart", event => {
+            const row = event.target.closest("[data-step]");
+            if (!row) return;
+            draggingStep = row._location;
+            event.dataTransfer.setData("application/x-roban-step", "move");
+            event.dataTransfer.effectAllowed = "move";
+        });
+        viewport.addEventListener("dragend", () => { clearDrop(); draggingStep = null; });
+        viewport.addEventListener("dragleave", event => {
+            if (!viewport.contains(event.relatedTarget)) clearDrop();
+        });
         viewport.addEventListener("dragover", event => {
-            if (!Array.from(event.dataTransfer.types).includes("application/x-roban-block")) return;
-            event.preventDefault(); event.dataTransfer.dropEffect = "copy";
+            if (!draggingStep && !Array.from(event.dataTransfer.types).includes("application/x-roban-block")) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = draggingStep ? "move" : "copy";
+            dropTarget(event.target, event.clientY);
         });
         viewport.addEventListener("drop", event => {
+            const dest = dropTarget(event.target, event.clientY);
+            clearDrop();
+            const pos = toWorld(event.clientX, event.clientY);
+            const point = logicalPosition({x: pos.x - WIDTH / 2, y: pos.y - HEIGHT / 2});
+            if (draggingStep) {
+                event.preventDefault();
+                const from = draggingStep;
+                draggingStep = null;
+                if (dest) api.onMoveInto(from, dest);
+                else api.onLift(from, point);
+                return;
+            }
             const type = event.dataTransfer.getData("application/x-roban-block");
             if (!TYPES[type]) return;
             event.preventDefault();
-            const pos = toWorld(event.clientX, event.clientY);
-            fitted = false;
-            if (api.onAdd) api.onAdd(type, Math.round(pos.x - WIDTH / 2), Math.round(pos.y - HEIGHT / 2));
+            if (!dest) fitted = false;
+            if (api.onAdd) api.onAdd(type, point.x, point.y, dest);
         });
         if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => { if (fitted && project.nodes.length) fit(); }).observe(viewport);
         applyView();
@@ -469,7 +704,9 @@
             executing = id;
             cards.get(executing)?.classList.add("rg-executing");
         }
-        return {render, fit, focusNode, zoomBy, setExecuting, resetZoom() { zoomBy(1 / scale); }};
+        return {render, updateValues, fit, focusNode, zoomBy, setExecuting,
+            clearFolds() { collapsed.clear(); },
+            resetZoom() { zoomBy(1 / scale); }};
     }
 
     window.RobanGraph = {mount, cardWidth: WIDTH};
