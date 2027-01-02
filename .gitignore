@@ -14,3 +14,13 @@ Thumbs.db
 .idea/
 
 .vscode/
+
+# Local credentials and copied robot runtime state
+/.env
+/.env.local
+/.env.*.local
+/.ssh/
+/id_rsa
+/id_ed25519
+/.local/share/robanstudio/
+/jobs/

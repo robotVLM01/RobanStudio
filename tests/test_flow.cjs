@@ -8,6 +8,8 @@ const step = (type, params) => ({type, params});
 const wait = duration_ms => step("wait", {duration_ms});
 const call = module_id => step("call_module", {module_id});
 const loop = (...body) => step("repeat", {count: 3, body});
+const lean = (...body) => step("body_lean", {body});
+const knee = (...body) => step("knee_bend", {body});
 const check = params => step("if_bool", {topic: "/ready", timeout_ms: 500, body: [wait(30)], otherwise: [], ...params});
 const turn = (operator = "==", threshold = 1) => step("if_bool",
     {operand: "iteration", operator, threshold, body: [wait(50)], otherwise: [wait(60)]});
@@ -17,6 +19,32 @@ function project(...steps) {
 }
 const location = (...path) => ({id: "1", path});
 const destination = (key, ...path) => ({...location(...path), key});
+
+test("body lean starts with its own arm-action branch and keeps nested drag locations", () => {
+    assert.deepEqual(flow.defaults("body_lean"), {offset_deg: 1, body: []});
+    const p = project(wait(100), lean(loop()));
+    const moved = flow.move(p, location(), {id: "2", path: ["body", 0], key: "body"});
+    assert.deepEqual(moved, {id: "2", path: ["body", 0, "body", 0]});
+    assert.deepEqual(flow.step(p, moved), wait(100));
+    assert.equal(flow.enclosingCount(p, moved), 3);
+    assert.deepEqual(core.compile(p).ordered.map(n => n.id), ["0", "2"]);
+    const before = structuredClone(p);
+    assert.throws(() => flow.move(p, {id: "2", path: []}, {id: "2", path: ["body", 0], key: "body"}), /自己/);
+    assert.deepEqual(p, before);
+});
+
+test("knee starts with an editable branch and nests within the leaning flow", () => {
+    assert.deepEqual(flow.defaults("knee_bend"), {body: []});
+    const p = project(lean(knee()), wait(350));
+    const target = flow.move(p, {id: "2", path: []}, destination("body", "body", 0));
+    assert.deepEqual(target, location("body", 0, "body", 0));
+    assert.deepEqual(flow.step(p, target), wait(350));
+    assert.equal(core.projectVersion(p), 2);
+    assert.doesNotThrow(() => core.compile(p));
+    const before = structuredClone(p);
+    assert.throws(() => flow.move(p, location("body", 0), destination("body", "body", 0)), /自己/);
+    assert.deepEqual(p, before);
+});
 
 test("simple and legacy projects stay on v1, extended flows cannot be misread by old clients", () => {
     assert.equal(core.projectVersion(project(wait(1))), 1);
@@ -120,7 +148,7 @@ test("the execution summary and Python preview point to the same nested decision
         const lines = code.split("\n"), main = lines.lastIndexOf("def main():");
         const statement = node => lines[main + flowLines.get(node)].trim();
         assert.equal(statement(p.nodes[2]), "for turn_1 in range(1, 3 + 1):");
-        assert.match(statement(outer), /^if rospy\.wait_for_message/);
+        assert.match(statement(outer), reportProgress ? /^if trace_condition\(/ : /^if rospy\.wait_for_message/);
         assert.equal(statement(inner), "if turn_2 != 2:");
         assert.equal(statement(outer.params.otherwise[0]), "if turn_1 == 1:");
     }
@@ -162,4 +190,28 @@ test("AI drafts preserve nested public inputs, resolve dependencies and reject h
     draft.modules[0].steps = [wait(5)];
     draft.steps[0].params.body[0].params.body[0].extra = 1;
     assert.throws(prepare, /类型无效/);
+});
+
+test("action references cover nested canvas steps, module steps and Python action dependencies", () => {
+    const action = id => ({id, name: id, tracks: {"22": [[[1000, 0], [0, 0], [0, 0]]]}});
+    const p = {
+        ...project(loop(step("call_action", {action_id: "used"})), step("wait", {duration_ms: 10})),
+        actions: [action("used"), action("unused")],
+        modules: [
+            {id: "combo", name: "组合", kind: "steps",
+                nodes: [{...step("start", {}), id: "m0", x: 0, y: 0},
+                    {...step("call_action", {action_id: "used"}), id: "m1", x: 196, y: 0}],
+                edges: [{from: "m0", to: "m1"}]},
+            {id: "py", name: "Python 模块", kind: "python",
+                source: "def run(robot):\n    pass\n", actionIds: ["used"], uses: []},
+        ],
+    };
+    const refs = core.actionReferences(p, "used");
+    assert.equal(refs.calls.length, 1);
+    assert.equal(refs.moduleCalls.length, 1);
+    assert.deepEqual(refs.pythonModules.map(m => m.id), ["py"]);
+    const unused = core.actionReferences(p, "unused");
+    assert.deepEqual([unused.calls.length, unused.moduleCalls.length, unused.pythonModules.length], [0, 0, 0]);
+    assert.doesNotThrow(() => core.compile({...p, actions: p.actions.filter(a => a.id !== "unused")}));
+    assert.throws(() => core.compile({...p, actions: p.actions.filter(a => a.id !== "used")}), /引用的动作不存在/);
 });

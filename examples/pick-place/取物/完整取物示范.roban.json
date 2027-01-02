@@ -1,0 +1,1536 @@
+{
+  "version": 2,
+  "name": "完整取物示范",
+  "actions": [],
+  "modules": [
+    {
+      "id": "red_square",
+      "name": "识别红方块",
+      "kind": "python",
+      "source": "import cv2\nimport rospy\nfrom cv_bridge import CvBridge\nfrom sensor_msgs.msg import Image\n\n\ndef _red_shape(frame, min_area, min_saturation, min_value, side, split_ratio, max_saturation, hue_low_max, hue_high_min):\n    if not min_area > 0 or not 1 <= min_saturation <= max_saturation <= 255 or not 1 <= min_value <= 255:\n        return 'unknown'\n    if not 0 <= hue_low_max < hue_high_min <= 179:\n        return 'unknown'\n    if side not in ('any', 'left', 'right') or not 0 < split_ratio < 1:\n        return 'unknown'\n    # Segment this object using its calibrated HSV range, then check shape.\n    # Never classify an object from its colour alone.\n    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)\n    low = cv2.inRange(hsv, (0, min_saturation, min_value), (hue_low_max, max_saturation, 255))\n    high = cv2.inRange(hsv, (hue_high_min, min_saturation, min_value), (179, max_saturation, 255))\n    mask = cv2.medianBlur(cv2.bitwise_or(low, high), 3)\n    contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]\n    candidates = []\n    for candidate in contours:\n        if cv2.contourArea(candidate) < min_area:\n            continue\n        (cx, cy), radius = cv2.minEnclosingCircle(candidate)\n        if side == 'any' or (side == 'left' and cx < frame.shape[1] * split_ratio) or (side == 'right' and cx >= frame.shape[1] * split_ratio):\n            candidates.append(candidate)\n    # Ambiguous or clipped silhouettes remain unknown.\n    if len(candidates) != 1:\n        return 'unknown'\n    contour = candidates[0]\n    area = cv2.contourArea(contour)\n    perimeter = cv2.arcLength(contour, True)\n    x, y, width, height = cv2.boundingRect(contour)\n    if x <= 1 or y <= 1 or x + width >= frame.shape[1] - 1 or y + height >= frame.shape[0] - 1:\n        return 'unknown'\n    if perimeter <= 0 or cv2.countNonZero(mask[y:y + height, x:x + width]) < area * 0.85:\n        return 'unknown'\n    hull_area = cv2.contourArea(cv2.convexHull(contour))\n    if hull_area <= 0 or area / hull_area < 0.95:\n        return 'unknown'\n    polygon = cv2.approxPolyDP(contour, 0.025 * perimeter, True)\n    _, sides, _ = cv2.minAreaRect(contour)\n    short_side = min(sides)\n    long_side = max(sides)\n    if short_side <= 0 or long_side <= 0:\n        return 'unknown'\n    aspect = short_side / long_side\n    rectangle_fill = area / (short_side * long_side)\n    _, radius = cv2.minEnclosingCircle(contour)\n    circle_fill = area / (3.141592654 * radius * radius) if radius > 0 else 0\n    corner_polygon = polygon\n    # Small edge irregularities can add a vertex depending on traversal order.\n    # Only try a convex-hull cube candidate for non-round, already convex shapes.\n    if len(polygon) > 6 and circle_fill <= 0.78:\n        hull = cv2.convexHull(contour)\n        hull_polygon = cv2.approxPolyDP(hull, 0.025 * cv2.arcLength(hull, True), True)\n        if len(hull_polygon) in (5, 6):\n            corner_polygon = hull_polygon\n    vertices = len(corner_polygon)\n    right_angles = 0\n    if 4 <= vertices <= 6:\n        for index in range(vertices):\n            point = corner_polygon[index][0]\n            previous = corner_polygon[(index + vertices - 1) % vertices][0]\n            following = corner_polygon[(index + 1) % vertices][0]\n            ax = float(previous[0]) - float(point[0])\n            ay = float(previous[1]) - float(point[1])\n            bx = float(following[0]) - float(point[0])\n            by = float(following[1]) - float(point[1])\n            dot = ax * bx + ay * by\n            lengths = (ax * ax + ay * ay) * (bx * bx + by * by)\n            if lengths > 0 and dot * dot <= 0.12 * lengths:\n                right_angles += 1\n    if vertices == 4 and aspect >= 0.8 and rectangle_fill >= 0.9 and right_angles == 4:\n        return 'square'\n    # A front-facing cube can project to five or six corners. Keep a compact,\n    # straight-sided silhouette with pronounced corners, rather than any hexagon.\n    if vertices in (5, 6) and aspect >= 0.8 and rectangle_fill >= 0.8 and circle_fill <= 0.78 and right_angles >= 2 and cv2.contourArea(corner_polygon) >= area * 0.93:\n        opposite_edges = True\n        if vertices == 6:\n            for index in range(3):\n                first = corner_polygon[index][0]\n                second = corner_polygon[index + 1][0]\n                third = corner_polygon[index + 3][0]\n                fourth = corner_polygon[(index + 4) % 6][0]\n                ax = float(second[0]) - float(first[0])\n                ay = float(second[1]) - float(first[1])\n                bx = float(fourth[0]) - float(third[0])\n                by = float(fourth[1]) - float(third[1])\n                aa = ax * ax + ay * ay\n                bb = bx * bx + by * by\n                dot = ax * bx + ay * by\n                if aa <= 0 or bb <= 0 or dot * dot < 0.81 * aa * bb or min(aa, bb) < 0.4225 * max(aa, bb):\n                    opposite_edges = False\n        if opposite_edges:\n            return 'square'\n    roundness = 12.566370614 * area / (perimeter * perimeter)\n    if len(polygon) >= 7 and aspect >= 0.82 and roundness >= 0.82 and circle_fill >= 0.8:\n        return 'ball'\n    return 'unknown'\n\n\ndef red_square(robot, min_area=180, topic='/camera/color/image_raw', min_saturation=70, min_value=100, side='any', split_ratio=0.5, max_saturation=205, hue_low_max=10, hue_high_min=158):\n    image = rospy.wait_for_message(topic, Image, timeout=3)\n    frame = CvBridge().imgmsg_to_cv2(image, 'bgr8')\n    return _red_shape(frame, min_area, min_saturation, min_value, side, split_ratio, max_saturation, hue_low_max, hue_high_min) == 'square'",
+      "entrypoint": "red_square",
+      "inputs": [
+        {
+          "name": "min_area",
+          "default": 180
+        },
+        {
+          "name": "topic",
+          "default": "/camera/color/image_raw"
+        },
+        {
+          "name": "min_saturation",
+          "default": 70
+        },
+        {
+          "name": "min_value",
+          "default": 100
+        },
+        {
+          "name": "side",
+          "default": "any"
+        },
+        {
+          "name": "split_ratio",
+          "default": 0.5
+        },
+        {
+          "name": "max_saturation",
+          "default": 205
+        },
+        {
+          "name": "hue_low_max",
+          "default": 10
+        },
+        {
+          "name": "hue_high_min",
+          "default": 158
+        }
+      ],
+      "actionIds": [],
+      "uses": [],
+      "returnsValue": true,
+      "description": "按本次四组取色校准：H=0～10 或 158～179，S=70～205，V=100～255；颜色与完整近方形或受控视角立方体投影轮廓共同判断。side 可选 any/left/right，以画面宽度×split_ratio 分侧。本次采样 A=画面右、B=画面左。"
+    },
+    {
+      "id": "red_ball_single",
+      "name": "识别红球（单目标）",
+      "kind": "python",
+      "source": "import cv2\nimport rospy\nfrom cv_bridge import CvBridge\nfrom sensor_msgs.msg import Image\n\n\ndef _red_shape(frame, min_area, min_saturation, min_value, side, split_ratio, max_saturation, hue_low_max, hue_high_min):\n    if not min_area > 0 or not 1 <= min_saturation <= max_saturation <= 255 or not 1 <= min_value <= 255:\n        return 'unknown'\n    if not 0 <= hue_low_max < hue_high_min <= 179:\n        return 'unknown'\n    if side not in ('any', 'left', 'right') or not 0 < split_ratio < 1:\n        return 'unknown'\n    # Segment this object using its calibrated HSV range, then check shape.\n    # Never classify an object from its colour alone.\n    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)\n    low = cv2.inRange(hsv, (0, min_saturation, min_value), (hue_low_max, max_saturation, 255))\n    high = cv2.inRange(hsv, (hue_high_min, min_saturation, min_value), (179, max_saturation, 255))\n    mask = cv2.medianBlur(cv2.bitwise_or(low, high), 3)\n    contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]\n    candidates = []\n    for candidate in contours:\n        if cv2.contourArea(candidate) < min_area:\n            continue\n        (cx, cy), radius = cv2.minEnclosingCircle(candidate)\n        if side == 'any' or (side == 'left' and cx < frame.shape[1] * split_ratio) or (side == 'right' and cx >= frame.shape[1] * split_ratio):\n            candidates.append(candidate)\n    # Ambiguous or clipped silhouettes remain unknown.\n    if len(candidates) != 1:\n        return 'unknown'\n    contour = candidates[0]\n    area = cv2.contourArea(contour)\n    perimeter = cv2.arcLength(contour, True)\n    x, y, width, height = cv2.boundingRect(contour)\n    if x <= 1 or y <= 1 or x + width >= frame.shape[1] - 1 or y + height >= frame.shape[0] - 1:\n        return 'unknown'\n    if perimeter <= 0 or cv2.countNonZero(mask[y:y + height, x:x + width]) < area * 0.85:\n        return 'unknown'\n    hull_area = cv2.contourArea(cv2.convexHull(contour))\n    if hull_area <= 0 or area / hull_area < 0.95:\n        return 'unknown'\n    polygon = cv2.approxPolyDP(contour, 0.025 * perimeter, True)\n    _, sides, _ = cv2.minAreaRect(contour)\n    short_side = min(sides)\n    long_side = max(sides)\n    if short_side <= 0 or long_side <= 0:\n        return 'unknown'\n    aspect = short_side / long_side\n    rectangle_fill = area / (short_side * long_side)\n    _, radius = cv2.minEnclosingCircle(contour)\n    circle_fill = area / (3.141592654 * radius * radius) if radius > 0 else 0\n    corner_polygon = polygon\n    # Small edge irregularities can add a vertex depending on traversal order.\n    # Only try a convex-hull cube candidate for non-round, already convex shapes.\n    if len(polygon) > 6 and circle_fill <= 0.78:\n        hull = cv2.convexHull(contour)\n        hull_polygon = cv2.approxPolyDP(hull, 0.025 * cv2.arcLength(hull, True), True)\n        if len(hull_polygon) in (5, 6):\n            corner_polygon = hull_polygon\n    vertices = len(corner_polygon)\n    right_angles = 0\n    if 4 <= vertices <= 6:\n        for index in range(vertices):\n            point = corner_polygon[index][0]\n            previous = corner_polygon[(index + vertices - 1) % vertices][0]\n            following = corner_polygon[(index + 1) % vertices][0]\n            ax = float(previous[0]) - float(point[0])\n            ay = float(previous[1]) - float(point[1])\n            bx = float(following[0]) - float(point[0])\n            by = float(following[1]) - float(point[1])\n            dot = ax * bx + ay * by\n            lengths = (ax * ax + ay * ay) * (bx * bx + by * by)\n            if lengths > 0 and dot * dot <= 0.12 * lengths:\n                right_angles += 1\n    if vertices == 4 and aspect >= 0.8 and rectangle_fill >= 0.9 and right_angles == 4:\n        return 'square'\n    # A front-facing cube can project to five or six corners. Keep a compact,\n    # straight-sided silhouette with pronounced corners, rather than any hexagon.\n    if vertices in (5, 6) and aspect >= 0.8 and rectangle_fill >= 0.8 and circle_fill <= 0.78 and right_angles >= 2 and cv2.contourArea(corner_polygon) >= area * 0.93:\n        opposite_edges = True\n        if vertices == 6:\n            for index in range(3):\n                first = corner_polygon[index][0]\n                second = corner_polygon[index + 1][0]\n                third = corner_polygon[index + 3][0]\n                fourth = corner_polygon[(index + 4) % 6][0]\n                ax = float(second[0]) - float(first[0])\n                ay = float(second[1]) - float(first[1])\n                bx = float(fourth[0]) - float(third[0])\n                by = float(fourth[1]) - float(third[1])\n                aa = ax * ax + ay * ay\n                bb = bx * bx + by * by\n                dot = ax * bx + ay * by\n                if aa <= 0 or bb <= 0 or dot * dot < 0.81 * aa * bb or min(aa, bb) < 0.4225 * max(aa, bb):\n                    opposite_edges = False\n        if opposite_edges:\n            return 'square'\n    roundness = 12.566370614 * area / (perimeter * perimeter)\n    if len(polygon) >= 7 and aspect >= 0.82 and roundness >= 0.82 and circle_fill >= 0.8:\n        return 'ball'\n    return 'unknown'\n\n\ndef red_ball(robot, min_area=180, topic='/camera/color/image_raw', min_saturation=190, min_value=70, side='any', split_ratio=0.5, max_saturation=255, hue_low_max=10, hue_high_min=170):\n    image = rospy.wait_for_message(topic, Image, timeout=3)\n    frame = CvBridge().imgmsg_to_cv2(image, 'bgr8')\n    return _red_shape(frame, min_area, min_saturation, min_value, side, split_ratio, max_saturation, hue_low_max, hue_high_min) == 'ball'",
+      "entrypoint": "red_ball",
+      "inputs": [
+        {
+          "name": "min_area",
+          "default": 180
+        },
+        {
+          "name": "topic",
+          "default": "/camera/color/image_raw"
+        },
+        {
+          "name": "min_saturation",
+          "default": 190
+        },
+        {
+          "name": "min_value",
+          "default": 70
+        },
+        {
+          "name": "side",
+          "default": "any"
+        },
+        {
+          "name": "split_ratio",
+          "default": 0.5
+        },
+        {
+          "name": "max_saturation",
+          "default": 255
+        },
+        {
+          "name": "hue_low_max",
+          "default": 10
+        },
+        {
+          "name": "hue_high_min",
+          "default": 170
+        }
+      ],
+      "actionIds": [],
+      "uses": [],
+      "returnsValue": true,
+      "description": "按本次四组取色校准：H=0～10 或 170～179，S=190～255，V=70～255；颜色与完整圆形轮廓共同判断。side 可选 any/left/right，以画面宽度×split_ratio 分侧。本次采样 A=画面右、B=画面左。"
+    },
+    {
+      "id": "announce_square_left",
+      "name": "播报：检测到方块在左侧",
+      "description": "视觉确认方块位于画面左侧后调用AIUI语音服务；不控制肩部、肘部、夹爪或行走。语音服务不可用或返回失败时任务报错。",
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "announce",
+          "type": "source_module",
+          "params": {
+            "ref": "announce_square_left"
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "announce"
+        }
+      ]
+    },
+    {
+      "id": "announce_square_right",
+      "name": "播报：检测到方块在右侧",
+      "description": "视觉确认方块位于画面右侧后调用AIUI语音服务；不控制肩部、肘部、夹爪或行走。语音服务不可用或返回失败时任务报错。",
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "announce",
+          "type": "source_module",
+          "params": {
+            "ref": "announce_square_right"
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "announce"
+        }
+      ]
+    },
+    {
+      "id": "demo_left_pickup",
+      "name": "左臂取物",
+      "kind": "steps",
+      "description": "按源文件保留动作顺序和参数：左臂取物.roban.json",
+      "nodes": [
+        {
+          "id": "s1",
+          "type": "start",
+          "x": -358,
+          "y": 119,
+          "params": {}
+        },
+        {
+          "id": "block_f9cd52f2-3f77-464a-8530-9947ee7709b4",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 18,
+            "target_deg": 35,
+            "duration_ms": 1000
+          },
+          "x": 230,
+          "y": 119
+        },
+        {
+          "id": "block_3f5d2d67-cbb0-4a96-af4e-f6a4782bd824",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 16,
+            "target_deg": 40,
+            "duration_ms": 1000
+          },
+          "x": 427,
+          "y": 131
+        },
+        {
+          "id": "block_ebf0c126-5640-4a18-ad2a-fbff656e25ae",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 17,
+            "target_deg": 40,
+            "duration_ms": 1000
+          },
+          "x": 612,
+          "y": 141
+        },
+        {
+          "id": "block_c28bc07c-20be-40d4-b6ce-9763934d28c9",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 18,
+            "target_deg": 80,
+            "duration_ms": 1000
+          },
+          "x": 818,
+          "y": 119
+        },
+        {
+          "id": "block_7f6fd3a1-ee90-49f2-9633-56be23b54790",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 16,
+            "target_deg": 80,
+            "duration_ms": 1000
+          },
+          "x": 1014,
+          "y": 119
+        },
+        {
+          "id": "block_483bb6f0-faa4-42da-bae1-30ce01865c45",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 18,
+            "target_deg": 15.475551,
+            "duration_ms": 1000
+          },
+          "x": 1210,
+          "y": 119
+        },
+        {
+          "id": "block_b72ae032-77c1-4320-82c0-1f81de576f84",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 17,
+            "target_deg": 58,
+            "duration_ms": 1000
+          },
+          "x": 1406,
+          "y": 119
+        },
+        {
+          "id": "block_c729ba04-b2c5-447f-a342-63f3440b5382",
+          "type": "body_lean",
+          "params": {
+            "offset_deg": 11,
+            "body": [
+              {
+                "type": "wait",
+                "params": {
+                  "duration_ms": 2000
+                }
+              },
+              {
+                "type": "move_joint",
+                "params": {
+                  "joint_id": 18,
+                  "target_deg": 20,
+                  "duration_ms": 1000
+                }
+              },
+              {
+                "type": "gripper",
+                "params": {
+                  "hand": "left",
+                  "right_deg": 0,
+                  "left_deg": 15,
+                  "duration_ms": 1500
+                }
+              }
+            ]
+          },
+          "x": 1791,
+          "y": 112
+        },
+        {
+          "id": "block_bd7e75a4-42df-4628-b396-03f305811b20",
+          "type": "gripper",
+          "params": {
+            "hand": "left",
+            "right_deg": 0,
+            "left_deg": 35,
+            "duration_ms": 1500
+          },
+          "x": 1602,
+          "y": 119
+        },
+        {
+          "id": "block_58cc6597-c93e-4fe9-bb37-4c822891bb1a",
+          "type": "head_pitch",
+          "params": {
+            "target_deg": 30,
+            "duration_ms": 1000
+          },
+          "x": -162,
+          "y": 119
+        },
+        {
+          "id": "block_da0d3dd0-7ccc-490e-8349-83a66f1b6433",
+          "type": "head_yaw",
+          "params": {
+            "target_deg": 15,
+            "duration_ms": 1000
+          },
+          "x": 34,
+          "y": 119
+        }
+      ],
+      "edges": [
+        {
+          "from": "block_f9cd52f2-3f77-464a-8530-9947ee7709b4",
+          "to": "block_3f5d2d67-cbb0-4a96-af4e-f6a4782bd824"
+        },
+        {
+          "from": "s1",
+          "to": "block_58cc6597-c93e-4fe9-bb37-4c822891bb1a"
+        },
+        {
+          "from": "block_3f5d2d67-cbb0-4a96-af4e-f6a4782bd824",
+          "to": "block_ebf0c126-5640-4a18-ad2a-fbff656e25ae"
+        },
+        {
+          "from": "block_ebf0c126-5640-4a18-ad2a-fbff656e25ae",
+          "to": "block_c28bc07c-20be-40d4-b6ce-9763934d28c9"
+        },
+        {
+          "from": "block_c28bc07c-20be-40d4-b6ce-9763934d28c9",
+          "to": "block_7f6fd3a1-ee90-49f2-9633-56be23b54790"
+        },
+        {
+          "from": "block_7f6fd3a1-ee90-49f2-9633-56be23b54790",
+          "to": "block_483bb6f0-faa4-42da-bae1-30ce01865c45"
+        },
+        {
+          "from": "block_483bb6f0-faa4-42da-bae1-30ce01865c45",
+          "to": "block_b72ae032-77c1-4320-82c0-1f81de576f84"
+        },
+        {
+          "from": "block_b72ae032-77c1-4320-82c0-1f81de576f84",
+          "to": "block_bd7e75a4-42df-4628-b396-03f305811b20"
+        },
+        {
+          "from": "block_bd7e75a4-42df-4628-b396-03f305811b20",
+          "to": "block_c729ba04-b2c5-447f-a342-63f3440b5382"
+        },
+        {
+          "from": "block_58cc6597-c93e-4fe9-bb37-4c822891bb1a",
+          "to": "block_da0d3dd0-7ccc-490e-8349-83a66f1b6433"
+        },
+        {
+          "from": "block_da0d3dd0-7ccc-490e-8349-83a66f1b6433",
+          "to": "block_f9cd52f2-3f77-464a-8530-9947ee7709b4"
+        }
+      ]
+    },
+    {
+      "id": "demo_left_after_pickup_dependency_1",
+      "courseId": "ros_walk_backward",
+      "name": "后退",
+      "source": "ros_actions_node/scripts/walk_backward.py",
+      "nodes": [
+        {
+          "id": "step_0",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "step_1",
+          "type": "source_module",
+          "params": {
+            "ref": "walk_backward"
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "step_0",
+          "to": "step_1"
+        }
+      ]
+    },
+    {
+      "id": "demo_left_after_pickup_dependency_3",
+      "courseId": "startup_pose",
+      "name": "回到开机姿态",
+      "source": "/home/lemon/robot_ros_application/catkin_ws/src/bodyhub/config/dxlInitPose.yaml",
+      "nodes": [
+        {
+          "id": "step_0",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "step_1",
+          "type": "pose",
+          "params": {
+            "duration_ms": 5000,
+            "targets": [
+              {
+                "joint_id": 1,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 2,
+                "target_deg": -1.81067
+              },
+              {
+                "joint_id": 3,
+                "target_deg": 19.2848
+              },
+              {
+                "joint_id": 4,
+                "target_deg": -34.5006
+              },
+              {
+                "joint_id": 5,
+                "target_deg": -15.2158
+              },
+              {
+                "joint_id": 6,
+                "target_deg": -1.81067
+              },
+              {
+                "joint_id": 7,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 8,
+                "target_deg": 1.81067
+              },
+              {
+                "joint_id": 9,
+                "target_deg": -19.2848
+              },
+              {
+                "joint_id": 10,
+                "target_deg": 34.5006
+              },
+              {
+                "joint_id": 11,
+                "target_deg": 15.2158
+              },
+              {
+                "joint_id": 12,
+                "target_deg": 1.81067
+              },
+              {
+                "joint_id": 13,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 14,
+                "target_deg": -70
+              },
+              {
+                "joint_id": 15,
+                "target_deg": -15
+              },
+              {
+                "joint_id": 16,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 17,
+                "target_deg": 70
+              },
+              {
+                "joint_id": 18,
+                "target_deg": 15
+              },
+              {
+                "joint_id": 19,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 20,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 21,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 22,
+                "target_deg": 0
+              }
+            ]
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "step_0",
+          "to": "step_1"
+        }
+      ]
+    },
+    {
+      "id": "demo_left_after_pickup",
+      "name": "左臂取物后操作",
+      "kind": "steps",
+      "description": "按源文件保留动作顺序和参数：左臂取物后操作.roban.json。后退前用 3000 ms 缓慢放下左臂和头部，后退、左转和行走结束后用 3000 ms 抬回取物姿态，避免行走复位时手臂突然举起又快速放下。",
+      "nodes": [
+        {
+          "id": "s1",
+          "type": "start",
+          "x": 68,
+          "y": 147,
+          "params": {}
+        },
+        {
+          "id": "block_64e2e826-a5da-4716-94e8-11be6f9fe222",
+          "type": "call_module",
+          "params": {
+            "module_id": "demo_left_after_pickup_dependency_1"
+          },
+          "x": 460,
+          "y": 115
+        },
+        {
+          "id": "block_d267c59a-ea07-4814-9f63-a9f2b1df15bd",
+          "type": "turn_left",
+          "params": {
+            "angle_deg": 90
+          },
+          "x": 656,
+          "y": 115
+        },
+        {
+          "id": "block_bb1f13f2-e40e-4fbe-b464-10a915227db9",
+          "type": "walk_distance",
+          "params": {
+            "distance_cm": 33,
+            "step_cm": 5.5
+          },
+          "x": 852,
+          "y": 115
+        },
+        {
+          "id": "block_0c577ec6-e2de-4f40-aba9-f289c14c8201",
+          "type": "call_module",
+          "params": {
+            "module_id": "demo_left_after_pickup_dependency_3"
+          },
+          "x": 1832,
+          "y": 151
+        },
+        {
+          "id": "block_3f2d0e82-b2db-48be-b7f6-5dd05ea20185",
+          "type": "gripper",
+          "params": {
+            "hand": "left",
+            "right_deg": 0,
+            "left_deg": 23,
+            "duration_ms": 1500
+          },
+          "x": 1440,
+          "y": 154
+        },
+        {
+          "id": "block_58a065af-d737-4932-9452-53b81662ccf1",
+          "type": "prepare_grasp",
+          "params": {
+            "arm": "left",
+            "pitch_deg": 80,
+            "roll_deg": 60.558838,
+            "duration_ms": 3000
+          },
+          "x": 1244,
+          "y": 137
+        },
+        {
+          "id": "block_abff0843-ed40-4184-a02a-fe6e92d48310",
+          "type": "body_lean",
+          "params": {
+            "offset_deg": 15,
+            "body": [
+              {
+                "type": "wait",
+                "params": {
+                  "duration_ms": 1000
+                }
+              },
+              {
+                "type": "knee_bend",
+                "params": {
+                  "body": [
+                    {
+                      "type": "wait",
+                      "params": {
+                        "duration_ms": 1000
+                      }
+                    },
+                    {
+                      "type": "gripper",
+                      "params": {
+                        "hand": "left",
+                        "right_deg": 0,
+                        "left_deg": 35,
+                        "duration_ms": 1500
+                      }
+                    },
+                    {
+                      "type": "wait",
+                      "params": {
+                        "duration_ms": 1000
+                      }
+                    },
+                    {
+                      "type": "gripper",
+                      "params": {
+                        "hand": "left",
+                        "right_deg": 0,
+                        "left_deg": 0,
+                        "duration_ms": 1500
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          "x": 1636,
+          "y": 154
+        },
+        {
+          "id": "slow_lower_left_arm_for_walk",
+          "type": "pose",
+          "params": {
+            "targets": [
+              {
+                "joint_id": 16,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 17,
+                "target_deg": 70
+              },
+              {
+                "joint_id": 18,
+                "target_deg": 15
+              },
+              {
+                "joint_id": 21,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 22,
+                "target_deg": 0
+              }
+            ],
+            "duration_ms": 3000
+          },
+          "x": 264,
+          "y": 115
+        },
+        {
+          "id": "raise_left_arm_after_walk",
+          "type": "pose",
+          "params": {
+            "targets": [
+              {
+                "joint_id": 16,
+                "target_deg": 80
+              },
+              {
+                "joint_id": 17,
+                "target_deg": 58
+              },
+              {
+                "joint_id": 18,
+                "target_deg": 20
+              },
+              {
+                "joint_id": 21,
+                "target_deg": 15
+              },
+              {
+                "joint_id": 22,
+                "target_deg": 30
+              }
+            ],
+            "duration_ms": 3000
+          },
+          "x": 1048,
+          "y": 115
+        }
+      ],
+      "edges": [
+        {
+          "from": "block_64e2e826-a5da-4716-94e8-11be6f9fe222",
+          "to": "block_d267c59a-ea07-4814-9f63-a9f2b1df15bd"
+        },
+        {
+          "from": "block_d267c59a-ea07-4814-9f63-a9f2b1df15bd",
+          "to": "block_bb1f13f2-e40e-4fbe-b464-10a915227db9"
+        },
+        {
+          "from": "block_58a065af-d737-4932-9452-53b81662ccf1",
+          "to": "block_3f2d0e82-b2db-48be-b7f6-5dd05ea20185"
+        },
+        {
+          "from": "s1",
+          "to": "slow_lower_left_arm_for_walk"
+        },
+        {
+          "from": "block_bb1f13f2-e40e-4fbe-b464-10a915227db9",
+          "to": "raise_left_arm_after_walk"
+        },
+        {
+          "from": "block_3f2d0e82-b2db-48be-b7f6-5dd05ea20185",
+          "to": "block_abff0843-ed40-4184-a02a-fe6e92d48310"
+        },
+        {
+          "from": "block_abff0843-ed40-4184-a02a-fe6e92d48310",
+          "to": "block_0c577ec6-e2de-4f40-aba9-f289c14c8201"
+        },
+        {
+          "from": "slow_lower_left_arm_for_walk",
+          "to": "block_64e2e826-a5da-4716-94e8-11be6f9fe222"
+        },
+        {
+          "from": "raise_left_arm_after_walk",
+          "to": "block_58a065af-d737-4932-9452-53b81662ccf1"
+        }
+      ]
+    },
+    {
+      "id": "demo_right_pickup",
+      "name": "右臂取物",
+      "kind": "steps",
+      "description": "按源文件保留动作顺序和参数：右臂取物.roban.json",
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "adjust_elbow_15",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 15,
+            "target_deg": -60,
+            "duration_ms": 1500
+          },
+          "x": 628,
+          "y": 80
+        },
+        {
+          "id": "adjust_shoulder_pitch_13",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 13,
+            "target_deg": -40,
+            "duration_ms": 1500
+          },
+          "x": 824,
+          "y": 80
+        },
+        {
+          "id": "adjust_shoulder_roll_14",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 14,
+            "target_deg": -50,
+            "duration_ms": 1500
+          },
+          "x": 1020,
+          "y": 80
+        },
+        {
+          "id": "block_ffc9b7c3-d49f-413b-800a-51a62bcc87d0",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 13,
+            "target_deg": -80,
+            "duration_ms": 1500
+          },
+          "x": 1412,
+          "y": 80
+        },
+        {
+          "id": "block_efea64c5-bdce-4048-9431-02b8e89c90b8",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 15,
+            "target_deg": -80,
+            "duration_ms": 1500
+          },
+          "x": 1216,
+          "y": 80
+        },
+        {
+          "id": "block_05769277-46b4-45af-895d-5dd3b8428f73",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 15,
+            "target_deg": -31.2,
+            "duration_ms": 1500
+          },
+          "x": 1608,
+          "y": 80
+        },
+        {
+          "id": "block_7670127b-4969-4a26-ace5-3435c0b4e1c0",
+          "type": "move_joint",
+          "params": {
+            "joint_id": 14,
+            "target_deg": -33.7,
+            "duration_ms": 1500
+          },
+          "x": 1804,
+          "y": 80
+        },
+        {
+          "id": "block_71cf10f6-786b-4519-9903-4b30eb8b01cb",
+          "type": "gripper",
+          "params": {
+            "hand": "right",
+            "right_deg": -35,
+            "left_deg": 0,
+            "duration_ms": 1500
+          },
+          "x": 2000,
+          "y": 80
+        },
+        {
+          "id": "block_d91f44d8-5637-47e0-b69e-fdd9c4d22eef",
+          "type": "body_lean",
+          "params": {
+            "offset_deg": 12,
+            "body": [
+              {
+                "type": "wait",
+                "params": {
+                  "duration_ms": 2000
+                }
+              },
+              {
+                "type": "move_joint",
+                "params": {
+                  "joint_id": 15,
+                  "target_deg": -31.2,
+                  "duration_ms": 1000
+                }
+              },
+              {
+                "type": "gripper",
+                "params": {
+                  "hand": "right",
+                  "right_deg": -15,
+                  "left_deg": 0,
+                  "duration_ms": 1500
+                }
+              }
+            ]
+          },
+          "x": 2196,
+          "y": 80
+        },
+        {
+          "id": "block_c160bc3e-abff-469a-8603-398b7e91cad3",
+          "type": "head_pitch",
+          "params": {
+            "target_deg": 30,
+            "duration_ms": 1000
+          },
+          "x": 236,
+          "y": 80
+        },
+        {
+          "id": "block_ef2e64ad-5c7d-4aa9-b841-e038c75a50a5",
+          "type": "head_yaw",
+          "params": {
+            "target_deg": -15,
+            "duration_ms": 1000
+          },
+          "x": 432,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "block_efea64c5-bdce-4048-9431-02b8e89c90b8",
+          "to": "block_ffc9b7c3-d49f-413b-800a-51a62bcc87d0"
+        },
+        {
+          "from": "block_ffc9b7c3-d49f-413b-800a-51a62bcc87d0",
+          "to": "block_05769277-46b4-45af-895d-5dd3b8428f73"
+        },
+        {
+          "from": "block_05769277-46b4-45af-895d-5dd3b8428f73",
+          "to": "block_7670127b-4969-4a26-ace5-3435c0b4e1c0"
+        },
+        {
+          "from": "start",
+          "to": "block_c160bc3e-abff-469a-8603-398b7e91cad3"
+        },
+        {
+          "from": "adjust_elbow_15",
+          "to": "adjust_shoulder_pitch_13"
+        },
+        {
+          "from": "adjust_shoulder_pitch_13",
+          "to": "adjust_shoulder_roll_14"
+        },
+        {
+          "from": "adjust_shoulder_roll_14",
+          "to": "block_efea64c5-bdce-4048-9431-02b8e89c90b8"
+        },
+        {
+          "from": "block_7670127b-4969-4a26-ace5-3435c0b4e1c0",
+          "to": "block_71cf10f6-786b-4519-9903-4b30eb8b01cb"
+        },
+        {
+          "from": "block_71cf10f6-786b-4519-9903-4b30eb8b01cb",
+          "to": "block_d91f44d8-5637-47e0-b69e-fdd9c4d22eef"
+        },
+        {
+          "from": "block_c160bc3e-abff-469a-8603-398b7e91cad3",
+          "to": "block_ef2e64ad-5c7d-4aa9-b841-e038c75a50a5"
+        },
+        {
+          "from": "block_ef2e64ad-5c7d-4aa9-b841-e038c75a50a5",
+          "to": "adjust_elbow_15"
+        }
+      ]
+    },
+    {
+      "id": "demo_right_after_pickup_dependency_1",
+      "courseId": "ros_walk_backward",
+      "name": "后退",
+      "source": "ros_actions_node/scripts/walk_backward.py",
+      "nodes": [
+        {
+          "id": "step_0",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "step_1",
+          "type": "source_module",
+          "params": {
+            "ref": "walk_backward"
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "step_0",
+          "to": "step_1"
+        }
+      ]
+    },
+    {
+      "id": "demo_right_after_pickup_dependency_3",
+      "courseId": "startup_pose",
+      "name": "回到开机姿态",
+      "source": "/home/lemon/robot_ros_application/catkin_ws/src/bodyhub/config/dxlInitPose.yaml",
+      "nodes": [
+        {
+          "id": "step_0",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "step_1",
+          "type": "pose",
+          "params": {
+            "duration_ms": 5000,
+            "targets": [
+              {
+                "joint_id": 1,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 2,
+                "target_deg": -1.81067
+              },
+              {
+                "joint_id": 3,
+                "target_deg": 19.2848
+              },
+              {
+                "joint_id": 4,
+                "target_deg": -34.5006
+              },
+              {
+                "joint_id": 5,
+                "target_deg": -15.2158
+              },
+              {
+                "joint_id": 6,
+                "target_deg": -1.81067
+              },
+              {
+                "joint_id": 7,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 8,
+                "target_deg": 1.81067
+              },
+              {
+                "joint_id": 9,
+                "target_deg": -19.2848
+              },
+              {
+                "joint_id": 10,
+                "target_deg": 34.5006
+              },
+              {
+                "joint_id": 11,
+                "target_deg": 15.2158
+              },
+              {
+                "joint_id": 12,
+                "target_deg": 1.81067
+              },
+              {
+                "joint_id": 13,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 14,
+                "target_deg": -70
+              },
+              {
+                "joint_id": 15,
+                "target_deg": -15
+              },
+              {
+                "joint_id": 16,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 17,
+                "target_deg": 70
+              },
+              {
+                "joint_id": 18,
+                "target_deg": 15
+              },
+              {
+                "joint_id": 19,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 20,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 21,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 22,
+                "target_deg": 0
+              }
+            ]
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "step_0",
+          "to": "step_1"
+        }
+      ]
+    },
+    {
+      "id": "demo_right_after_pickup",
+      "name": "右臂取物后操作",
+      "kind": "steps",
+      "description": "按源文件保留动作顺序和参数：右臂取物后操作.roban.json。后退前用 3000 ms 缓慢放下右臂和头部，后退、左转和行走结束后用 3000 ms 抬回取物姿态，避免行走复位时手臂突然举起又快速放下。",
+      "nodes": [
+        {
+          "id": "s1",
+          "type": "start",
+          "x": 68,
+          "y": 147,
+          "params": {}
+        },
+        {
+          "id": "block_64e2e826-a5da-4716-94e8-11be6f9fe222",
+          "type": "call_module",
+          "params": {
+            "module_id": "demo_right_after_pickup_dependency_1"
+          },
+          "x": 460,
+          "y": 115
+        },
+        {
+          "id": "block_d267c59a-ea07-4814-9f63-a9f2b1df15bd",
+          "type": "turn_left",
+          "params": {
+            "angle_deg": 90
+          },
+          "x": 656,
+          "y": 115
+        },
+        {
+          "id": "block_bb1f13f2-e40e-4fbe-b464-10a915227db9",
+          "type": "walk_distance",
+          "params": {
+            "distance_cm": 33,
+            "step_cm": 5.5
+          },
+          "x": 852,
+          "y": 115
+        },
+        {
+          "id": "block_0c577ec6-e2de-4f40-aba9-f289c14c8201",
+          "type": "call_module",
+          "params": {
+            "module_id": "demo_right_after_pickup_dependency_3"
+          },
+          "x": 1636,
+          "y": 141
+        },
+        {
+          "id": "block_4705b351-e113-41ab-a14b-ef98aa42e4a0",
+          "type": "body_lean",
+          "params": {
+            "body": [
+              {
+                "type": "wait",
+                "params": {
+                  "duration_ms": 1000
+                }
+              },
+              {
+                "type": "knee_bend",
+                "params": {
+                  "body": [
+                    {
+                      "type": "wait",
+                      "params": {
+                        "duration_ms": 1000
+                      }
+                    },
+                    {
+                      "type": "prepare_grasp",
+                      "params": {
+                        "arm": "right",
+                        "pitch_deg": -30,
+                        "roll_deg": -60.558838,
+                        "duration_ms": 3000
+                      }
+                    },
+                    {
+                      "type": "gripper",
+                      "params": {
+                        "hand": "right",
+                        "right_deg": -35,
+                        "left_deg": 0,
+                        "duration_ms": 1500
+                      }
+                    },
+                    {
+                      "type": "wait",
+                      "params": {
+                        "duration_ms": 1000
+                      }
+                    },
+                    {
+                      "type": "gripper",
+                      "params": {
+                        "hand": "right",
+                        "right_deg": 0,
+                        "left_deg": 0,
+                        "duration_ms": 1500
+                      }
+                    }
+                  ]
+                }
+              }
+            ],
+            "offset_deg": 15
+          },
+          "x": 1440,
+          "y": 116
+        },
+        {
+          "id": "block_58a065af-d737-4932-9452-53b81662ccf1",
+          "type": "prepare_grasp",
+          "params": {
+            "arm": "right",
+            "pitch_deg": -80,
+            "roll_deg": -60.558838,
+            "duration_ms": 3000
+          },
+          "x": 1244,
+          "y": 137
+        },
+        {
+          "id": "slow_lower_right_arm_for_walk",
+          "type": "pose",
+          "params": {
+            "targets": [
+              {
+                "joint_id": 13,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 14,
+                "target_deg": -70
+              },
+              {
+                "joint_id": 15,
+                "target_deg": -15
+              },
+              {
+                "joint_id": 21,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 22,
+                "target_deg": 0
+              }
+            ],
+            "duration_ms": 3000
+          },
+          "x": 264,
+          "y": 115
+        },
+        {
+          "id": "raise_right_arm_after_walk",
+          "type": "pose",
+          "params": {
+            "targets": [
+              {
+                "joint_id": 13,
+                "target_deg": -80
+              },
+              {
+                "joint_id": 14,
+                "target_deg": -33.7
+              },
+              {
+                "joint_id": 15,
+                "target_deg": -31.2
+              },
+              {
+                "joint_id": 21,
+                "target_deg": -15
+              },
+              {
+                "joint_id": 22,
+                "target_deg": 30
+              }
+            ],
+            "duration_ms": 3000
+          },
+          "x": 1048,
+          "y": 115
+        }
+      ],
+      "edges": [
+        {
+          "from": "block_64e2e826-a5da-4716-94e8-11be6f9fe222",
+          "to": "block_d267c59a-ea07-4814-9f63-a9f2b1df15bd"
+        },
+        {
+          "from": "block_d267c59a-ea07-4814-9f63-a9f2b1df15bd",
+          "to": "block_bb1f13f2-e40e-4fbe-b464-10a915227db9"
+        },
+        {
+          "from": "s1",
+          "to": "slow_lower_right_arm_for_walk"
+        },
+        {
+          "from": "block_bb1f13f2-e40e-4fbe-b464-10a915227db9",
+          "to": "raise_right_arm_after_walk"
+        },
+        {
+          "from": "block_4705b351-e113-41ab-a14b-ef98aa42e4a0",
+          "to": "block_0c577ec6-e2de-4f40-aba9-f289c14c8201"
+        },
+        {
+          "from": "block_58a065af-d737-4932-9452-53b81662ccf1",
+          "to": "block_4705b351-e113-41ab-a14b-ef98aa42e4a0"
+        },
+        {
+          "from": "slow_lower_right_arm_for_walk",
+          "to": "block_64e2e826-a5da-4716-94e8-11be6f9fe222"
+        },
+        {
+          "from": "raise_right_arm_after_walk",
+          "to": "block_58a065af-d737-4932-9452-53b81662ccf1"
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "params": {},
+      "x": 40,
+      "y": 80
+    },
+    {
+      "type": "wait",
+      "params": {
+        "duration_ms": 500
+      },
+      "id": "shape_side_1",
+      "x": 236,
+      "y": 80
+    },
+    {
+      "type": "if_bool",
+      "params": {
+        "condition_id": "red_square",
+        "args": {
+          "side": "left"
+        },
+        "samples": 5,
+        "consecutive": 2,
+        "body": [
+          {
+            "type": "wait",
+            "params": {
+              "duration_ms": 1000
+            }
+          },
+          {
+            "type": "call_module",
+            "params": {
+              "module_id": "announce_square_left"
+            }
+          },
+          {
+            "type": "walk_distance",
+            "params": {
+              "distance_cm": 11,
+              "step_cm": 5.5
+            }
+          },
+          {
+            "type": "call_module",
+            "params": {
+              "module_id": "demo_left_pickup"
+            }
+          },
+          {
+            "type": "call_module",
+            "params": {
+              "module_id": "demo_left_after_pickup"
+            }
+          }
+        ],
+        "otherwise": [
+          {
+            "type": "if_bool",
+            "params": {
+              "condition_id": "red_square",
+              "args": {
+                "side": "right"
+              },
+              "samples": 5,
+              "consecutive": 2,
+              "body": [
+                {
+                  "type": "wait",
+                  "params": {
+                    "duration_ms": 2000
+                  }
+                },
+                {
+                  "type": "call_module",
+                  "params": {
+                    "module_id": "announce_square_right"
+                  }
+                },
+                {
+                  "type": "walk_distance",
+                  "params": {
+                    "distance_cm": 11,
+                    "step_cm": 5.5
+                  }
+                },
+                {
+                  "type": "call_module",
+                  "params": {
+                    "module_id": "demo_right_pickup"
+                  }
+                },
+                {
+                  "type": "call_module",
+                  "params": {
+                    "module_id": "demo_right_after_pickup"
+                  }
+                }
+              ],
+              "otherwise": [
+                {
+                  "type": "if_bool",
+                  "params": {
+                    "condition_id": "red_ball_single",
+                    "args": {
+                      "side": "left"
+                    },
+                    "samples": 5,
+                    "consecutive": 2,
+                    "body": [
+                      {
+                        "type": "wait",
+                        "params": {
+                          "duration_ms": 3000
+                        }
+                      }
+                    ],
+                    "otherwise": [
+                      {
+                        "type": "if_bool",
+                        "params": {
+                          "condition_id": "red_ball_single",
+                          "args": {
+                            "side": "right"
+                          },
+                          "samples": 5,
+                          "consecutive": 2,
+                          "body": [
+                            {
+                              "type": "wait",
+                              "params": {
+                                "duration_ms": 4000
+                              }
+                            }
+                          ],
+                          "otherwise": [
+                            {
+                              "type": "wait",
+                              "params": {
+                                "duration_ms": 5000
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "id": "shape_side_2",
+      "x": 1020,
+      "y": 80
+    },
+    {
+      "id": "block_f09cb885-e2e2-415e-b2c2-ff242e32c616",
+      "type": "walk_distance",
+      "params": {
+        "distance_cm": 22,
+        "step_cm": 5.5
+      },
+      "x": 432,
+      "y": 80
+    },
+    {
+      "id": "block_690139d3-c468-44f6-b516-87efdfef14f7",
+      "type": "wait",
+      "params": {
+        "duration_ms": 1000
+      },
+      "x": 628,
+      "y": 80
+    },
+    {
+      "id": "block_8184dc1f-5ed1-49eb-963c-7a1e3d33fde7",
+      "type": "head_pitch",
+      "params": {
+        "target_deg": 20,
+        "duration_ms": 1000
+      },
+      "x": 824,
+      "y": 80
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "shape_side_1"
+    },
+    {
+      "from": "shape_side_1",
+      "to": "block_f09cb885-e2e2-415e-b2c2-ff242e32c616"
+    },
+    {
+      "from": "block_f09cb885-e2e2-415e-b2c2-ff242e32c616",
+      "to": "block_690139d3-c468-44f6-b516-87efdfef14f7"
+    },
+    {
+      "from": "block_690139d3-c468-44f6-b516-87efdfef14f7",
+      "to": "block_8184dc1f-5ed1-49eb-963c-7a1e3d33fde7"
+    },
+    {
+      "from": "block_8184dc1f-5ed1-49eb-963c-7a1e3d33fde7",
+      "to": "shape_side_2"
+    }
+  ]
+}

@@ -1,0 +1,325 @@
+{
+  "version": 2,
+  "name": "左臂可调标定",
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": -358,
+      "y": 119,
+      "params": {}
+    },
+    {
+      "id": "block_f9cd52f2-3f77-464a-8530-9947ee7709b4",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 18,
+        "target_deg": 35,
+        "duration_ms": 1000
+      },
+      "x": 230,
+      "y": 119
+    },
+    {
+      "id": "block_3f5d2d67-cbb0-4a96-af4e-f6a4782bd824",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 16,
+        "target_deg": 40,
+        "duration_ms": 1000
+      },
+      "x": 427,
+      "y": 131
+    },
+    {
+      "id": "block_ebf0c126-5640-4a18-ad2a-fbff656e25ae",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 17,
+        "target_deg": 40,
+        "duration_ms": 1000
+      },
+      "x": 612,
+      "y": 141
+    },
+    {
+      "id": "block_c28bc07c-20be-40d4-b6ce-9763934d28c9",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 18,
+        "target_deg": 80,
+        "duration_ms": 1000
+      },
+      "x": 818,
+      "y": 119
+    },
+    {
+      "id": "block_7f6fd3a1-ee90-49f2-9633-56be23b54790",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 16,
+        "target_deg": 80,
+        "duration_ms": 1000
+      },
+      "x": 1014,
+      "y": 119
+    },
+    {
+      "id": "block_483bb6f0-faa4-42da-bae1-30ce01865c45",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 18,
+        "target_deg": 15.475551,
+        "duration_ms": 1000
+      },
+      "x": 1210,
+      "y": 119
+    },
+    {
+      "id": "block_b72ae032-77c1-4320-82c0-1f81de576f84",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 17,
+        "target_deg": 58,
+        "duration_ms": 1000
+      },
+      "x": 1406,
+      "y": 119
+    },
+    {
+      "id": "block_c729ba04-b2c5-447f-a342-63f3440b5382",
+      "type": "body_lean",
+      "params": {
+        "offset_deg": 11,
+        "body": [
+          {
+            "type": "wait",
+            "params": {
+              "duration_ms": 2000
+            }
+          },
+          {
+            "type": "move_joint",
+            "params": {
+              "joint_id": 18,
+              "target_deg": 20,
+              "duration_ms": 1000
+            }
+          },
+          {
+            "type": "gripper",
+            "params": {
+              "hand": "left",
+              "right_deg": 0,
+              "left_deg": 15,
+              "duration_ms": 1500
+            }
+          }
+        ]
+      },
+      "x": 1791,
+      "y": 112
+    },
+    {
+      "id": "block_bd7e75a4-42df-4628-b396-03f305811b20",
+      "type": "gripper",
+      "params": {
+        "hand": "left",
+        "right_deg": 0,
+        "left_deg": 35,
+        "duration_ms": 1500
+      },
+      "x": 1602,
+      "y": 119
+    },
+    {
+      "id": "block_58cc6597-c93e-4fe9-bb37-4c822891bb1a",
+      "type": "head_pitch",
+      "params": {
+        "target_deg": 30,
+        "duration_ms": 1000
+      },
+      "x": -162,
+      "y": 119
+    },
+    {
+      "id": "block_da0d3dd0-7ccc-490e-8349-83a66f1b6433",
+      "type": "head_yaw",
+      "params": {
+        "target_deg": 15,
+        "duration_ms": 1000
+      },
+      "x": 34,
+      "y": 119
+    }
+  ],
+  "edges": [
+    {
+      "from": "block_f9cd52f2-3f77-464a-8530-9947ee7709b4",
+      "to": "block_3f5d2d67-cbb0-4a96-af4e-f6a4782bd824"
+    },
+    {
+      "from": "s1",
+      "to": "block_58cc6597-c93e-4fe9-bb37-4c822891bb1a"
+    },
+    {
+      "from": "block_3f5d2d67-cbb0-4a96-af4e-f6a4782bd824",
+      "to": "block_ebf0c126-5640-4a18-ad2a-fbff656e25ae"
+    },
+    {
+      "from": "block_ebf0c126-5640-4a18-ad2a-fbff656e25ae",
+      "to": "block_c28bc07c-20be-40d4-b6ce-9763934d28c9"
+    },
+    {
+      "from": "block_c28bc07c-20be-40d4-b6ce-9763934d28c9",
+      "to": "block_7f6fd3a1-ee90-49f2-9633-56be23b54790"
+    },
+    {
+      "from": "block_7f6fd3a1-ee90-49f2-9633-56be23b54790",
+      "to": "block_483bb6f0-faa4-42da-bae1-30ce01865c45"
+    },
+    {
+      "from": "block_483bb6f0-faa4-42da-bae1-30ce01865c45",
+      "to": "block_b72ae032-77c1-4320-82c0-1f81de576f84"
+    },
+    {
+      "from": "block_b72ae032-77c1-4320-82c0-1f81de576f84",
+      "to": "block_bd7e75a4-42df-4628-b396-03f305811b20"
+    },
+    {
+      "from": "block_bd7e75a4-42df-4628-b396-03f305811b20",
+      "to": "block_c729ba04-b2c5-447f-a342-63f3440b5382"
+    },
+    {
+      "from": "block_58cc6597-c93e-4fe9-bb37-4c822891bb1a",
+      "to": "block_da0d3dd0-7ccc-490e-8349-83a66f1b6433"
+    },
+    {
+      "from": "block_da0d3dd0-7ccc-490e-8349-83a66f1b6433",
+      "to": "block_f9cd52f2-3f77-464a-8530-9947ee7709b4"
+    }
+  ],
+  "actions": [],
+  "modules": [
+    {
+      "id": "module_b13cf217-e81a-4530-a180-28b9df660210",
+      "courseId": "startup_pose",
+      "name": "回到开机姿态",
+      "source": "/home/lemon/robot_ros_application/catkin_ws/src/bodyhub/config/dxlInitPose.yaml",
+      "nodes": [
+        {
+          "id": "step_0",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "step_1",
+          "type": "pose",
+          "params": {
+            "duration_ms": 5000,
+            "targets": [
+              {
+                "joint_id": 1,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 2,
+                "target_deg": -1.81067
+              },
+              {
+                "joint_id": 3,
+                "target_deg": 19.2848
+              },
+              {
+                "joint_id": 4,
+                "target_deg": -34.5006
+              },
+              {
+                "joint_id": 5,
+                "target_deg": -15.2158
+              },
+              {
+                "joint_id": 6,
+                "target_deg": -1.81067
+              },
+              {
+                "joint_id": 7,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 8,
+                "target_deg": 1.81067
+              },
+              {
+                "joint_id": 9,
+                "target_deg": -19.2848
+              },
+              {
+                "joint_id": 10,
+                "target_deg": 34.5006
+              },
+              {
+                "joint_id": 11,
+                "target_deg": 15.2158
+              },
+              {
+                "joint_id": 12,
+                "target_deg": 1.81067
+              },
+              {
+                "joint_id": 13,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 14,
+                "target_deg": -70
+              },
+              {
+                "joint_id": 15,
+                "target_deg": -15
+              },
+              {
+                "joint_id": 16,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 17,
+                "target_deg": 70
+              },
+              {
+                "joint_id": 18,
+                "target_deg": 15
+              },
+              {
+                "joint_id": 19,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 20,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 21,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 22,
+                "target_deg": 0
+              }
+            ]
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "step_0",
+          "to": "step_1"
+        }
+      ]
+    }
+  ]
+}

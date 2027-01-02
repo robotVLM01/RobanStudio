@@ -47,10 +47,14 @@
 #robot-form label { display: grid; min-width: 0; gap: 5px; color: var(--ink); font-size: .8125rem; font-weight: 570; }
 #robot-form input { width: 100%; min-height: 36px; min-width: 0; padding: 6px 9px; border: 1px solid var(--border); background: var(--panel); color: var(--ink); border-radius: 7px; }
 .robot-field-pair { display: grid; align-items: end; grid-template-columns: minmax(0, 1fr) minmax(65px, 25%); gap: 12px; }
-#robot-dialog .robot-note, #robot-connection-status, #robot-log { color: var(--sub); font-size: .8125rem; line-height: 1.55; }
+#robot-dialog .robot-note, #robot-connection-status, #robot-log, #robot-trace { color: var(--sub); font-size: .8125rem; line-height: 1.55; }
 #robot-connection-status:empty { display: none; }
 #robot-connection-status, #robot-log-lines { white-space: pre-wrap; overflow-wrap: anywhere; }
 #robot-log-lines { max-height: 11em; overflow: auto; }
+#robot-trace pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; margin-top: 10px; user-select: text; }
+#robot-trace pre:empty, #robot-evidence-warning:empty { display: none; }
+#robot-trace summary, #robot-log summary { cursor: pointer; }
+#robot-evidence-warning { color: var(--danger); margin-top: 8px; }
 #robot-service-help { display: grid; gap: 12px; line-height: 1.6; }
 #robot-service-help code { padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 7px; overflow-wrap: anywhere; }
 #robot-service-help a { color: var(--accent); }

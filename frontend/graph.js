@@ -9,6 +9,14 @@
         start: {title: "开始", icon: '<path d="m7 4 10 6-10 6z"/>'},
         move_joint: {title: "关节转到", icon: '<circle cx="5" cy="15" r="2"/><circle cx="10" cy="9" r="2"/><path d="m6.2 13.4 2.5-2.9m2.9-2.7 3.8-4.3 2.1 1.7-1.8 2.2M3 18h7"/>'},
         pose: {title: "同步姿态", icon: '<path d="M5 3v4m0 4v6m5-14v8m0 4v2m5-14v2m0 4v8"/><circle cx="5" cy="9" r="2"/><circle cx="10" cy="13" r="2"/><circle cx="15" cy="7" r="2"/>'},
+        prepare_grasp: {title: "举手 · 取物准备", icon: '<path d="M5 3v4m0 4v6m5-14v8m0 4v2m5-14v2m0 4v8"/><circle cx="5" cy="9" r="2"/><circle cx="10" cy="13" r="2"/><circle cx="15" cy="7" r="2"/>'},
+        head_yaw: {title: "摆头", icon: '<rect x="5" y="3" width="10" height="14" rx="5"/><path d="M1 10h4m10 0h4M3 8l-2 2 2 2m14-4 2 2-2 2"/>'},
+        head_pitch: {title: "低头", icon: '<rect x="5" y="3" width="10" height="14" rx="5"/><path d="M10 6v8m-3-3 3 3 3-3"/>'},
+        gripper: {title: "开闭夹爪", icon: '<path d="M6 2v5l-4 5 4 6m8-16v5l4 5-4 6M6 2h8M6 18l2-2m6 2-2-2"/>'},
+        turn_left: {title: "左转", icon: '<path d="M8 4 3 9l5 5M3 9h7a5 5 0 0 1 5 5v2"/>'},
+        walk_distance: {title: "可变距离行走", icon: '<path d="M4 12h13m-4-4 4 4-4 4M5 4h14M5 20h14"/>'},
+        body_lean: {title: "身体前倾", icon: '<circle cx="12" cy="3" r="2"/><path d="m11 5-4 5 5 3-1 5M7 10l-4 6m5-8 6 2 3-2"/>'},
+        knee_bend: {title: "屈膝", icon: '<circle cx="10" cy="3" r="2"/><path d="M10 5v5l5 3-5 4M10 10l-4 3 3 4M7 18h5m-1-1h5"/>'},
         wait: {title: "等待", icon: '<circle cx="10" cy="10" r="7"/><path d="M10 5.8v4.7l3 1.8"/>'},
         repeat: {title: "循环", icon: '<path d="M3 9a7 7 0 1 1 0 5M3 4v5h5"/>'},
         if_bool: {title: "如果…否则", icon: '<path d="m10 2 8 8-8 8-8-8zM10 6v5m0 3h.01"/>'},
@@ -49,6 +57,15 @@
             case "start": return ["程序入口"];
             case "move_joint": return ["#" + (p.joint_id ?? "—") + "  →  " + (p.target_deg ?? "—") + "°", seconds(p.duration_ms)];
             case "pose": return [(p.targets || []).length + " 个关节", seconds(p.duration_ms)];
+            case "prepare_grasp": return [(p.arm === "right" ? "右手" : "左手") + " · 前后 " + p.pitch_deg + "°",
+                "侧摆 " + p.roll_deg + "° · " + seconds(p.duration_ms)];
+            case "head_yaw":
+            case "head_pitch": return ["#" + (node.type === "head_yaw" ? 21 : 22) + "  →  " + p.target_deg + "°", seconds(p.duration_ms)];
+            case "gripper": return [
+                (p.hand === "both" ? "右 " + p.right_deg + "° · 左 " + p.left_deg + "°" :
+                    p.hand === "right" ? "右爪 " + p.right_deg + "°" : "左爪 " + p.left_deg + "°"), seconds(p.duration_ms)];
+            case "turn_left": return ["左转 " + (p.angle_deg ?? "—") + "°"];
+            case "walk_distance": return ["行走 " + (p.distance_cm ?? "—") + " cm", "步幅 " + (p.step_cm ?? "—") + " cm"];
             case "wait": return [seconds(p.duration_ms)];
             case "call_module": return [window.RobanControls.resourceName(modules, modules.find(m => m.id === p.module_id))];
             case "call_action": {

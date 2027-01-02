@@ -9,7 +9,7 @@
     }
 
     function branch(owner, key, edit = false) {
-        if (!owner || !branchKeys(owner.type).includes(key)) throw new Error("请选择循环或条件中的区域");
+        if (!owner || !branchKeys(owner.type).includes(key)) throw new Error("请选择循环、条件、身体前倾或屈膝中的区域");
         const p = owner.params;
         const steps = branchSteps(owner, key);
         if (edit && !p[key]) {
@@ -92,6 +92,8 @@
 
     function defaults(type, loopCount) {
         if (type === "repeat") return {count: 2, body: []};
+        if (type === "body_lean") return {offset_deg: 1, body: []};
+        if (type === "knee_bend") return {body: []};
         const params = {body: [], otherwise: []};
         setSource(params, loopCount ? "iteration" : "bool");
         return params;

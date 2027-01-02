@@ -26,9 +26,21 @@
     iconPaths.stop = '<rect x="6" y="6" width="12" height="12" rx="2"/>';
     iconPaths.collapse = '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16m-7-11 3 3-3 3"/>';
     iconPaths.call_module = iconPaths.workflow;
+    iconPaths.fullscreen = '<path d="M9 3H3v6m12-6h6v6M3 15v6h6m6 0h6v-6"/>';
+    iconPaths.restore = '<path d="M3 9h6V3m6 0v6h6M9 21v-6H3m18 0h-6v6"/>';
+    iconPaths.prepare_grasp = iconPaths.pose;
+    iconPaths.head_yaw = '<path d="M6 8a6 6 0 0 1 12 0v5a6 6 0 0 1-12 0zM2 11h4m12 0h4M4 9l-2 2 2 2m16-4 2 2-2 2"/>';
+    iconPaths.head_pitch = '<path d="M6 8a6 6 0 0 1 12 0v5a6 6 0 0 1-12 0zM12 7v8m-3-3 3 3 3-3"/>';
+    iconPaths.gripper = '<path d="M8 3v6l-4 5 4 6m8-17v6l4 5-4 6M8 3h8M8 20l2-2m6 2-2-2"/>';
+    iconPaths.turn_left = '<path d="M9 5 4 10l5 5M4 10h8a6 6 0 0 1 6 6v2"/>';
+    iconPaths.walk_distance = '<path d="M4 12h13m-4-4 4 4-4 4M5 4h14M5 20h14"/>';
+    iconPaths.body_lean = '<circle cx="12" cy="3" r="2"/><path d="m11 5-4 5 5 3-1 5M7 10l-4 6m5-8 6 2 3-2"/>';
+    iconPaths.knee_bend = '<circle cx="13" cy="3" r="2"/><path d="m12 5-2 6 5 3-6 4m1-7-6 3 3 6m3-11 7 2 3-3"/>';
     iconPaths.repeat = '<path d="M4 9a8 8 0 1 1 0 6M4 4v5h5"/>';
     iconPaths.if_bool = '<path d="m12 2 10 10-10 10L2 12zM12 7v6m0 3h.01"/>';
-    const TYPES = {start: "开始", move_joint: "关节转到", pose: "同步姿态", wait: "等待", repeat: "循环", if_bool: "如果…否则", call_action: "调用动作", call_module: "调用模块"};
+    const TYPES = {start: "开始", move_joint: "关节转到", pose: "同步姿态", prepare_grasp: "举手 · 取物准备",
+        head_yaw: "摆头", head_pitch: "低头", gripper: "开闭夹爪", turn_left: "左转", walk_distance: "可变距离行走",
+        body_lean: "身体前倾", knee_bend: "屈膝", wait: "等待", repeat: "循环", if_bool: "如果…否则", call_action: "调用动作", call_module: "调用模块"};
     const icon = key => '<svg aria-hidden="true" class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">' + (iconPaths[key] || "") + "</svg>";
     document.querySelectorAll("[data-icon]").forEach(el => el.outerHTML = icon(el.dataset.icon));
     const esc = value => String(value).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -56,10 +68,11 @@
     let project = example(), loadIssue = "";
     try { if (session.initial) project = normalize(JSON.parse(session.initial)); }
     catch { loadIssue = "上次的本地工程未能读取，已打开示例。"; }
-    let selected = project.nodes.find(n => n.type === "move_joint" || n.type === "call_module")?.id || project.nodes[0].id;
+    let selected = project.nodes.find(n => ["move_joint", "call_module", "prepare_grasp", ...core.taskMotionTypes, "turn_left", "walk_distance"].includes(n.type))?.id || project.nodes[0].id;
     let innerPath = [], insertTarget = null;
     const selection = () => ({id: selected, path: innerPath});
     let shelfTab = "groups", outputTab = "code", result = null, toastTimer, scrollCode = true, draggedAction = null;
+    let projectRevision = 0, pickupLoading = false;
     let codeEditor = null, projectIdentity = {file: session.initial ? "本页恢复的工程" : "内置示例"};
     const shelfQueries = {groups: "", actions: "", modules: ""};
     const past = [], future = [];
@@ -72,6 +85,8 @@
     });
     const {bind: bindInput, commit: commitEdits} = edits;
     const workspace = document.querySelector(".workspace");
+    // A delayed library response must not replace edits made after the click.
+    for (const event of ["input", "change"]) document.addEventListener(event, () => { projectRevision++; }, true);
 
     // Tab lists share arrow-key navigation and keep a single tab stop per list.
     for (const list of document.querySelectorAll('[role="tablist"]')) {
@@ -137,6 +152,7 @@
             });
         },
         onEdit(id, path = []) {
+            setCanvasFullscreen(false);
             if (!selectBlock(id, path)) return;
             const n = flow.step(project, {id, path});
             if (n.type === "call_action") openAction(n.params.action_id);
@@ -145,6 +161,32 @@
         },
         onZoom(percent) { $("zoom-level").textContent = Math.round(percent) + "%"; }
     });
+    const canvasArea = $("program-canvas"), fullscreenButton = $("canvas-fullscreen");
+    const canvasBackground = new Map();
+    function setCanvasFullscreen(enabled) {
+        if (enabled === canvasArea.classList.contains("is-fullscreen")) return;
+        if (enabled && !commitEdits()) return;
+        canvasArea.classList.toggle("is-fullscreen", enabled);
+        if (enabled) {
+            projectMenu.open = false;
+            for (const panel of document.querySelectorAll(".appbar, .toolbox, .inspector, .output, .statusbar")) {
+                canvasBackground.set(panel, panel.inert);
+                panel.inert = true;
+            }
+        } else {
+            for (const [panel, inert] of canvasBackground) panel.inert = inert;
+            canvasBackground.clear();
+        }
+        const label = enabled ? "退出画布全屏" : "画布全屏";
+        fullscreenButton.setAttribute("aria-pressed", String(enabled));
+        fullscreenButton.setAttribute("aria-label", label);
+        fullscreenButton.title = label + (enabled ? " (Esc)" : "");
+        fullscreenButton.innerHTML = icon(enabled ? "restore" : "fullscreen") +
+            "<span>" + (enabled ? "退出全屏" : "全屏") + "</span>";
+        fullscreenButton.focus({preventScroll: true});
+        // The graph's ResizeObserver adapts its existing viewport without rebuilding the project.
+    }
+    fullscreenButton.onclick = () => setCanvasFullscreen(!canvasArea.classList.contains("is-fullscreen"));
     function selectBlock(id, path = []) {
         if (!node(id) || !commitEdits()) return false;
         showCodePanel(false);
@@ -178,6 +220,7 @@
         $("save-status").textContent = notes.join(" · ") || "已保存在此浏览器";
     }
     function persist(publish = false) {
+        projectRevision++;
         loadIssue = "";
         session.save(project, publish);
         saveStatus();
@@ -256,19 +299,64 @@
         to.push({project, selected, innerPath, projectIdentity});
         switchProject(from.pop());
     }
-    function replaceProject(next, file = "新建工程") {
+    function replaceProject(next, file = "新建工程", {strict = false} = {}) {
         next = normalize(next);
+        core.compile(next, {allowUnresolved: !strict});
         if (!commitEdits() || !canDiscardCode()) return false;
         saveHistory();
         const first = next.nodes.find(n => core.branchKeys(n.type).length) ??
-            next.nodes.find(n => n.type === "move_joint") ?? next.nodes.find(n => n.type === "start");
+            next.nodes.find(n => ["move_joint", "prepare_grasp", ...core.taskMotionTypes, "turn_left", "walk_distance"].includes(n.type)) ?? next.nodes.find(n => n.type === "start");
         switchProject({project: next, selected: first.id, projectIdentity: {file}});
         return true;
     }
-    function defaultParams(type, actionId) {
-        if (type === "move_joint") return {joint_id: 22, target_deg: 10, duration_ms: 1000};
+    async function openPickupProject() {
+        if (pickupLoading) return;
+        if (!localService) {
+            toast("请先启动 RobanStudio 本机服务，再从终端显示的 http://127.0.0.1 或 http://localhost 地址打开「取物」。", true);
+            return;
+        }
+        if (!commitEdits()) return;
+        const revision = projectRevision, editor = codeEditor, dirty = editor?.view.isDirty();
+        pickupLoading = true;
+        shelf();
+        try {
+            const response = await fetch("/api/builtin-projects/pickup", {cache: "no-store", signal: AbortSignal.timeout(10000)});
+            if (!response.headers.get("Content-Type")?.includes("application/json"))
+                throw new Error("服务未提供取物工程，请重启当前版本的 RobanStudio 本机服务");
+            const next = await response.json();
+            if (!response.ok) throw new Error(next.error || "内置取物工程读取失败");
+            if (projectRevision !== revision || codeEditor !== editor || codeEditor?.view.isDirty() !== dirty)
+                throw new Error("加载期间有新的编辑，已保留当前工程。请再次选择「取物」");
+            if (replaceProject(next, "内置工程 · 取物/完整取物示范.roban.json", {strict: true}))
+                toast("已打开完整取物示范，可编辑积木或下载工程；可用撤销返回");
+        } catch (error) {
+            const message = ["AbortError", "TimeoutError"].includes(error.name) ? "读取超时，请重试" : error.message;
+            toast("打开取物失败：" + message, true);
+        } finally {
+            pickupLoading = false;
+            shelf();
+        }
+    }
+    function inArmBody(p, location, enter = false) {
+        if (!location) return false;
+        let owner = flow.step(p, {id: location.id});
+        const path = location.path || [];
+        for (let i = 0; i < path.length; i += 2) {
+            if (["body_lean", "knee_bend"].includes(owner.type)) return true;
+            owner = core.branchSteps(owner, path[i])[path[i + 1]];
+        }
+        return enter && ["body_lean", "knee_bend"].includes(owner.type);
+    }
+    function defaultParams(type, actionId, armOnly = false) {
+        if (type === "move_joint") return {joint_id: armOnly ? 13 : 22, target_deg: armOnly ? 0 : 10, duration_ms: 1000};
         if (type === "wait") return {duration_ms: 500};
-        if (type === "pose") return {targets: [{joint_id: 21, target_deg: 0}, {joint_id: 22, target_deg: 10}], duration_ms: 1000};
+        if (type === "pose") return {targets: armOnly
+            ? [{joint_id: 13, target_deg: 0}, {joint_id: 14, target_deg: 0}]
+            : [{joint_id: 21, target_deg: 0}, {joint_id: 22, target_deg: 10}], duration_ms: 1000};
+        if (type === "prepare_grasp") return {...core.graspPreparation};
+        if (core.taskMotionTypes.includes(type)) return core.taskMotionDefaults(type);
+        if (type === "turn_left") return {...core.turnLeftDefaults};
+        if (type === "walk_distance") return {...core.walkDistanceDefaults};
         if (type === "call_action") return {action_id: actionId};
     }
     function actionChoiceName({action, actionId}) {
@@ -300,7 +388,7 @@
                 params = window.RobanExamples.firstTurn(p, () => uid("module"));
             } else if (core.branchKeys(type).length) {
                 params = flow.defaults(type, dest && flow.enclosingCount(p, dest));
-            } else params = defaultParams(type, actionId);
+            } else params = defaultParams(type, actionId, dest && inArmBody(p, dest, true));
             if (dest) target = flow.insert(p, dest, {type, params});
             else insertBlock(p, id, type, params, position);
             if (source?.firstTurn) target.path.push("body", 0);
@@ -379,7 +467,9 @@
         const label = core.branchName(owner.type, insertTarget.key);
         const bar = element("div", "flow-destination");
         bar.id = "flow-destination";
-        bar.append(element("span", "", "选一块添加到「" + label + "」"), button("取消", () => selectBlock(selected, innerPath)));
+        bar.append(element("span", "", "选一块添加到「" + label + "」" +
+            (inArmBody(project, insertTarget, true) ? "，内部手臂和夹爪动作仅限 13～20 号" : "")),
+            button("取消", () => selectBlock(selected, innerPath)));
         $("shelf").prepend(bar);
     }
     function moveInto(from, dest) {
@@ -438,8 +528,27 @@
                     const row = Array.from($("shelf").querySelectorAll("[data-action-id]")).find(r => r.dataset.actionId === savedId);
                     row?.scrollIntoView({block: "nearest"});
                 }
-                toast(scope?.local ? "已为当前步骤另存轨迹副本" : "轨迹已保存");
+                    toast(scope?.local ? "已为当前步骤另存轨迹副本" : "轨迹已保存");
             }});
+    }
+    // Saved trajectories can be removed only after main-program steps, modules
+    // and Python actionIds stop depending on them; `change` keeps this undoable.
+    function removeAction(actionId, builtin) {
+        const action = project.actions.find(item => item.id === actionId);
+        if (!action) return;
+        const {calls, moduleCalls, pythonModules} = core.actionReferences(project, actionId);
+        const notes = [];
+        if (calls.length) notes.push("画布上 " + calls.length + " 个积木正在调用");
+        if (moduleCalls.length) notes.push("「" + [...new Set(moduleCalls.map(item => item.module.name))].join("」「") +
+            "」内有 " + moduleCalls.length + " 处调用");
+        if (pythonModules.length) notes.push("Python 模块「" + pythonModules.map(m => m.name).join("」「") + "」声明了该轨迹");
+        if (notes.length) {
+            toast("轨迹「" + action.name + "」仍在使用：" + notes.join("，") + "。请先移除调用或更换目标。", true);
+            return;
+        }
+        if (!change(p => { p.actions = p.actions.filter(item => item.id !== actionId); })) return;
+        toast(builtin ? "已从工程移除轨迹副本「" + action.name + "」，预设仍可使用，可用撤销恢复"
+            : "已删除轨迹「" + action.name + "」，可用撤销恢复");
     }
     function showCodePanel(visible) {
         workspace.classList.toggle("is-authoring", visible);
@@ -504,9 +613,9 @@
         const initial = original && original.kind !== "python" ? core.validateModule(original, project.actions, project.modules).ordered.slice(1) : capture;
         const callId = uid("block"), id = original?.id || uid("module");
         const scope = editScope(project, result.ordered, selection(), original);
-        const options = {id, original, scope, steps: initial, capture, actionOptions: library.actionOptions, uid, localService,
+        const options = {id, original, scope, steps: initial, capture, actionOptions: library.actionOptions, actions: library.catalog, uid, localService,
             modules: project.modules, draft, programSnapshot,
-            onDraftChange(value) { session.saveDraft(value); saveStatus(); },
+            onDraftChange(value) { projectRevision++; session.saveDraft(value); saveStatus(); },
             onProgram(plan, revise, base) {
                 const focus = uid("block");
                 change(p => {
@@ -569,7 +678,7 @@
             names = actionLibrary.groups(project.actions, {showCourse: false})
                 .flatMap(group => group.entries.map(actionChoiceName));
         } else {
-            names = project.modules.filter(m => !m.courseId || m.kind === "python").map(m => m.name);
+            names = ["取物 打开完整取物示范", ...project.modules.filter(m => !m.courseId || m.kind === "python").map(m => m.name)];
         }
         return names.filter(name => name.toLowerCase().includes(query)).length;
     }
@@ -662,6 +771,29 @@
                 if (!entries.length) continue;
                 const section = group(label); section.classList.add("action-group");
                 for (const entry of entries) {
+                    if (!entry.nodes && entry.nativeType) {
+                        const type = entry.nativeType;
+                        const details = {
+                            prepare_grasp: ["左右手可选 · 两个肩关节 · 参数独立", "选择左手或右手，调节肩部角度与过渡时长"],
+                            head_yaw: ["21 号 · 头部转向 · 角度可调", "调节 21 号舵机的绝对目标角度与过渡时长"],
+                            head_pitch: ["22 号 · 头部俯仰 · 角度可调", "调节 22 号舵机的绝对目标角度与过渡时长"],
+                            gripper: ["19 号右爪 · 20 号左爪 · 可选双手", "选择右手、左手或双手，分别调节夹爪目标角度"],
+                            turn_left: ["原地左转 · 0～90° · 角度可调", "调节原地左转角度（0～90°）"],
+                            walk_distance: ["输入距离与步幅 · 距离须为步幅整数倍", "输入行走距离和步幅（cm），距离不能整除步幅时报错"],
+                            body_lean: ["关节前倾增量可调 · 等待 2 秒再回退", "默认关节增量 1 度，可在属性栏调整；内部执行左右手臂、夹爪或屈膝，全部完成后固定等待 2 秒，再恢复进入前的身体角度"],
+                            knee_bend: ["自动限深 · 蹲住执行内部动作 · 结束后起身", "屈膝后执行手臂、夹爪和等待，全部完成后恢复屈膝前腿部姿态；支持放入身体前倾"]
+                        }[type];
+                        const button = document.createElement("button");
+                        button.className = "tool-item grasp-tool";
+                        button.setAttribute("aria-label", "插入" + TYPES[type]);
+                        button.title = details[1];
+                        button.innerHTML = badge(type) + '<span class="library-caption"><span>' + TYPES[type] + '</span><small>' + details[0] + '</small></span><span class="grip">' + icon("grip") + '</span>';
+                        button.dataset.search = TYPES[type] + " 取放任务 " + details.join(" ") + (type === "prepare_grasp" ? " 高度" : "");
+                        button.onclick = () => add(type);
+                        draggable(button, type);
+                        section.append(button);
+                        continue;
+                    }
                     const saved = entry.nodes ? entry : null;
                     const name = entry.name;
                     const displayName = saved ? resourceName(project.modules, saved) : name;
@@ -691,7 +823,7 @@
                 }
             }
         } else if (shelfTab === "blocks") {
-            for (const [label, types] of [["运动", ["move_joint", "pose"]], ["流程控制", ["wait", "repeat", "if_bool"]]]) {
+            for (const [label, types] of [["运动", ["move_joint", "pose", "prepare_grasp", ...core.taskMotionTypes, "turn_left", "walk_distance", "body_lean", "knee_bend"]], ["流程控制", ["wait", "repeat", "if_bool"]]]) {
                 const g = group(label);
                 for (const type of types) {
                     const b = document.createElement("button");
@@ -706,6 +838,20 @@
                 }
             }
 
+            const returnGroup = group("任务收尾");
+            const startupPose = window.RobanCourseGroups.startupPose;
+            const returnSource = {courseGroup: startupPose};
+            const returnButton = document.createElement("button");
+            returnButton.className = "tool-item";
+            returnButton.innerHTML = badge("call_module") + '<span class="library-caption"><span>' +
+                esc(startupPose.name) + '</span><small>22 个关节 · 含双腿与夹爪</small></span>' +
+                '<span class="grip">' + icon("grip") + '</span>';
+            returnButton.title = "插入已保存的开机姿态动作组，可展开编辑角度和过渡时间";
+            returnButton.setAttribute("aria-label", "插入" + startupPose.name);
+            returnButton.onclick = () => add("call_module", returnSource);
+            draggable(returnButton, "call_module", returnSource);
+            returnGroup.append(returnButton);
+
             const sample = group("流程示例");
             const demo = window.RobanControls.button("", () => add("repeat", {firstTurn: true}));
             demo.className = "tool-item flow-example";
@@ -719,7 +865,7 @@
                 const section = group(label); section.classList.add("action-group");
                 for (const choice of entries) {
                     const {action, actionId} = choice, axes = Object.keys(action.tracks).length;
-                    const row = document.createElement("div"); row.className = "library-row";
+                    const row = document.createElement("div"); row.className = actionId ? "library-row action-row" : "library-row";
                     if (actionId) row.dataset.actionId = actionId;
                     const name = actionChoiceName(choice);
                     row.dataset.search = name.toLowerCase();
@@ -737,7 +883,15 @@
                     };
                     const save = document.createElement("button"); save.className = "iconbtn"; save.innerHTML = icon("download"); save.title = "导出轨迹文件 " + action.name; save.setAttribute("aria-label", save.title);
                     save.onclick = () => download(JSON.stringify(action.tracks, null, 2) + "\n", filename(action.name) + ".act.json", "application/json");
-                    row.append(insert, edit, save); section.append(row);
+                    row.append(insert, edit, save);
+                    if (actionId) {
+                        const remove = document.createElement("button"); remove.className = "iconbtn"; remove.innerHTML = icon("trash");
+                        remove.title = (builtin ? "从工程移除轨迹副本 " : "删除轨迹 ") + name;
+                        remove.setAttribute("aria-label", remove.title);
+                        remove.onclick = () => removeAction(actionId, builtin);
+                        row.append(remove);
+                    }
+                    section.append(row);
                 }
             }
             const b = document.createElement("button"); b.className = "fullbtn"; b.innerHTML = icon("plus") + "新建轨迹"; b.onclick = () => openAction(null);
@@ -754,6 +908,20 @@
             capture.onclick = () => window.RobanModules.chooseRange({ordered: result.ordered, selected,
                 actions: project.actions, modules: project.modules, onChoose: nodes => openModule(null, nodes)});
             controls.append(capture);
+            const builtins = group("内置工程");
+            const pickup = document.createElement("button");
+            pickup.type = "button";
+            pickup.className = "tool-item";
+            pickup.id = "open-pickup-project";
+            pickup.dataset.search = "取物 打开完整取物示范";
+            pickup.title = "打开完整取物示范，自动构建积木";
+            pickup.setAttribute("aria-label", "取物 · 打开完整取物示范");
+            pickup.setAttribute("aria-busy", String(pickupLoading));
+            pickup.disabled = pickupLoading;
+            pickup.innerHTML = badge("call_module") + '<span class="library-caption"><span>取物</span><small>' +
+                (pickupLoading ? "正在打开完整取物示范…" : "打开完整取物示范") + "</small></span>";
+            pickup.onclick = openPickupProject;
+            builtins.append(pickup);
             // Course groups are managed at their original entries in the action-group library.
             const modules = project.modules.filter(module => !module.courseId || module.kind === "python");
             if (!modules.length) {
@@ -820,14 +988,30 @@
         const attrMax = max === undefined ? "" : ' max="' + max + '"';
         return field(label, '<span class="unit-input"><input id="' + id + '" type="number" value="' + current + '" min="' + min + '" step="' + step + '"' + attrMax + ' required><span>' + unit + '</span></span>');
     }
-    function jointOptions(id, excluded = []) {
-        return Array.from({length: 22}, (_, i) => i + 1).filter(j => j === id || !excluded.includes(j)).map(j =>
+    function jointOptions(id, excluded = [], armOnly = false) {
+        return Array.from({length: 22}, (_, i) => i + 1).filter(j => (!armOnly || (j >= 13 && j <= 20)) &&
+            (j === id || !excluded.includes(j))).map(j =>
             '<option value="' + j + '"' + (j === id ? " selected" : "") + '>' + String(j).padStart(2, "0") + ' · ' + esc(core.jointName(j)) + '</option>').join("");
+    }
+    function legacyHandsUp(step) {
+        const item = step.type === "call_action" ? project.actions.find(a => a.id === step.params.action_id) :
+            step.type === "call_module" ? project.modules.find(m => m.id === step.params.module_id) : null;
+        return item && (item.id === "bodyhub_hands_up" || item.courseId === "track_bodyhub_hands_up" ||
+            item.sourceVariable === "hands_up_frames" || /(?:^|[\\/])举手\.py$/.test(item.source || "") ||
+            (item.tracks && JSON.stringify(item.tracks) === JSON.stringify(
+                actionLibrary.presets.find(action => action.id === "bodyhub_hands_up").tracks)));
+    }
+    function legacyBodyLean(step) {
+        return step.type === "call_module" && project.modules.find(m => m.id === step.params.module_id)?.courseId === "task_body_lean";
     }
     function groupOverview(module, steps) {
         const poses = steps.every(step => step.type === "sdk_pose");
         const keys = steps.every(step => step.type === "track_keyframe");
         let html = '<div class="group-overview"><div class="group-heading">组内步骤<span>' + steps.length + ' 步</span></div>';
+        if (module.courseId === window.RobanCourseGroups.startupPose.courseId) {
+            html += '<p class="field-note">此动作组保存了一份开机姿态配置，不会随机器人配置自动更新。' +
+                '默认目标包含双腿弯曲和双爪收拢，运行前请确认回位路径与夹爪状态。</p>';
+        }
         if (steps.length && (poses || keys)) {
             const headings = poses ? ["姿态", "到达 (ms)", "停留 (ms)"] : ["关键帧", "时刻 (ms)", "关节数"];
             const rows = steps.map(({params}, index) => {
@@ -851,7 +1035,7 @@
         const parent = flow.parent(location);
         const owner = flow.step(project, parent);
         const total = core.branchSteps(owner, parent.key).length;
-        const back = button("返回" + (owner.type === "repeat" ? "循环" : "条件"), () => {
+        const back = button("返回" + (owner.type === "body_lean" ? "身体前倾" : owner.type === "knee_bend" ? "屈膝" : owner.type === "repeat" ? "循环" : "条件"), () => {
             if (selectBlock(parent.id, parent.path)) graph.fit(parent.id);
         });
         const up = button("上移", () => moveInto(location, {...parent, index: parent.index - 1}));
@@ -889,6 +1073,8 @@
         let trackDownload = null;
         const el = $("fields"), location = selection(), n = flow.step(project, location);
         const p = n.params;
+        const armOnly = inArmBody(project, location);
+        const editableJointIds = Array.from({length: 22}, (_, i) => i + 1).filter(id => !armOnly || (id >= 13 && id <= 20));
         const set = (fn, options) => change(d => fn(flow.step(d, location, true).params), options);
         const bind = (input, assign) => bindInput(input, value => set(q => assign(q, value), {fields: false, raise: true}));
         function changeJoint(joint, target) {
@@ -906,17 +1092,49 @@
         let markup = showSelection(n);
         const duration = (label) => asNumber("field-duration", label, p.duration_ms, n.type === "wait" ? 0 : 10, "ms", n.type === "wait" ? 1 : 10)
             + (n.type === "wait" ? "" : '<p class="field-note">BodyHub 轨迹时间以 10 ms 为一格。</p>');
-        if (n.type === "repeat" || n.type === "if_bool") {
+        if (["repeat", "if_bool", "body_lean", "knee_bend"].includes(n.type)) {
             markup += '<div id="flow-controls"></div>';
         } else if (n.type === "move_joint") {
             const [lo, hi] = core.limits[p.joint_id];
-            markup += field("目标关节", '<select id="field-joint">' + jointOptions(p.joint_id) + '</select>') + asNumber("field-angle", "目标角度", p.target_deg, lo, "°", "any", hi) +
+            markup += field("目标关节", '<select id="field-joint">' + jointOptions(p.joint_id, [], armOnly) + '</select>') + asNumber("field-angle", "目标角度", p.target_deg, lo, "°", "any", hi) +
                 '<div class="angle-scale"><input aria-label="拖动调节目标角度" id="angle-slider" type="range" min="' + lo + '" max="' + hi + '" value="' + p.target_deg + '" step="0.1"><small><span>' + lo + '°</span><span>' + hi + '°</span></small></div>' + duration("过渡时长");
+        } else if (n.type === "head_yaw" || n.type === "head_pitch") {
+            const joint = n.type === "head_yaw" ? 21 : 22, [lo, hi] = core.limits[joint];
+            markup += '<p class="field-note">' + joint + ' 号 · ' + esc(core.jointName(joint)) + '</p>' +
+                asNumber("field-angle", "绝对目标角度", p.target_deg, lo, "°", "any", hi) +
+                '<div class="angle-scale"><input aria-label="拖动调节目标角度" id="angle-slider" type="range" min="' + lo + '" max="' + hi + '" value="' + p.target_deg + '" step="0.1"><small><span>' + lo + '°</span><span>' + hi + '°</span></small></div>' +
+                duration("过渡时长");
+        } else if (n.type === "turn_left") {
+            const [lo, hi] = core.turnLeftLimits;
+            markup += asNumber("field-angle", "左转角度", p.angle_deg, lo, "°", "0.1", hi) +
+                '<div class="angle-scale"><input aria-label="拖动调节左转角度" id="angle-slider" type="range" min="' + lo + '" max="' + hi + '" value="' + p.angle_deg + '" step="0.1"><small><span>' + lo + '°</span><span>' + hi + '°</span></small></div>' +
+                '<p class="field-note">原地左转；0° 不动作；转向由行走控制器按每步不超过 10° 执行，实际角度受地面和初姿影响，建议实测后调整。BodyHub 进入和退出走路状态时会短暂回到开机姿态，转完会自动恢复左转前的关节角度。</p>';
+        } else if (n.type === "walk_distance") {
+            const {minDistance, minStep, maxStep} = core.walkDistanceLimits;
+            markup += asNumber("field-distance", "行走距离", p.distance_cm, minDistance, "cm", "any") +
+                asNumber("field-step", "步幅", p.step_cm, minStep, "cm", "any", maxStep) +
+                '<p class="field-note">距离为 0 时不动作；距离必须是步幅的整数倍（例如 22 ÷ 5.5 = 4 步），不能整除时会报错且不能保存到工程或导出。实际位移受地面和初姿影响，建议实测后调整。</p>';
+        } else if (n.type === "gripper") {
+            markup += field("控制夹爪", '<select id="gripper-hand">' + [["right", "右手（19 号）"], ["left", "左手（20 号）"], ["both", "双手（19 / 20 号）"]].map(([value, name]) =>
+                '<option value="' + value + '"' + (p.hand === value ? ' selected' : '') + '>' + name + '</option>').join("") + '</select>');
+            if (p.hand !== "left") markup += asNumber("gripper-right", "右夹爪目标角度（19 号）", p.right_deg, core.limits[19][0], "°", "any", core.limits[19][1]);
+            if (p.hand !== "right") markup += asNumber("gripper-left", "左夹爪目标角度（20 号）", p.left_deg, core.limits[20][0], "°", "any", core.limits[20][1]);
+            markup += duration("过渡时长") + '<p class="field-note">左右爪分别保存角度，只移动选中的夹爪。右爪已实测 0° 为收拢端、向负角度张开；实际夹持角度需按物体调节。</p>';
+        } else if (n.type === "prepare_grasp") {
+            const [pitch, roll] = core.shoulderTargets(p);
+            const [pitchLow, pitchHigh] = core.limits[pitch.joint_id], [rollLow, rollHigh] = core.limits[roll.joint_id];
+            const right = p.arm === "right";
+            markup += field("取物手臂", '<select id="grasp-arm"><option value="right"' + (right ? ' selected' : '') + '>右手</option><option value="left"' + (!right ? ' selected' : '') + '>左手</option></select>') +
+                asNumber("grasp-pitch", "肩前后摆目标角度（" + pitch.joint_id + " 号）", p.pitch_deg, pitchLow, "°", "any", pitchHigh) +
+                '<p class="field-note">' + (right ? '角度减小向前，增大向后。' : '角度增大向前，减小向后。') + '</p>' +
+                asNumber("grasp-roll", "肩侧摆目标角度（" + roll.joint_id + " 号）", p.roll_deg, rollLow, "°", "any", rollHigh) +
+                '<p class="field-note">' + (right ? '角度减小向外，增大向内。' : '角度增大向外，减小向内。') + '</p>' +
+                duration("过渡时长") + '<p class="field-note">两项均为绝对角度，只控制所选手臂的肩部。默认值用于小幅试动；取物高度和前伸距离需实测调节。</p>';
         } else if (n.type === "pose") {
             const used = p.targets.map(t => t.joint_id);
             markup += '<div class="field-note">同一时间到达各关节的目标角度</div>';
-            p.targets.forEach((t, i) => { const [lo, hi] = core.limits[t.joint_id]; markup += '<div class="compound"><div class="compound-head">目标 ' + (i + 1) + '<button type="button" class="iconbtn rm-target" data-i="' + i + '" title="移除此关节" aria-label="移除目标 ' + (i + 1) + '" ' + (p.targets.length === 1 ? "disabled" : "") + '>' + icon("minus") + '</button></div>' + field("关节", '<select id="target-' + i + '">' + jointOptions(t.joint_id, used) + '</select>') + asNumber("deg-" + i, "角度", t.target_deg, lo, "°", "any", hi) + '</div>'; });
-            markup += '<button id="add-target" class="form-button" ' + (used.length === 22 ? "disabled" : "") + '>' + icon("plus") + '添加关节</button>' + duration("同步过渡时长");
+            p.targets.forEach((t, i) => { const [lo, hi] = core.limits[t.joint_id]; markup += '<div class="compound"><div class="compound-head">目标 ' + (i + 1) + '<button type="button" class="iconbtn rm-target" data-i="' + i + '" title="移除此关节" aria-label="移除目标 ' + (i + 1) + '" ' + (p.targets.length === 1 ? "disabled" : "") + '>' + icon("minus") + '</button></div>' + field("关节", '<select id="target-' + i + '">' + jointOptions(t.joint_id, used, armOnly) + '</select>') + asNumber("deg-" + i, "角度", t.target_deg, lo, "°", "any", hi) + '</div>'; });
+            markup += '<button id="add-target" class="form-button" ' + (used.length === editableJointIds.length ? "disabled" : "") + '>' + icon("plus") + '添加关节</button>' + duration("同步过渡时长");
         } else if (n.type === "wait") markup += duration("等待时长");
         else if (n.type === "call_action") {
             markup += field("调用轨迹", '<select id="field-action"></select>') +
@@ -938,6 +1156,11 @@
                 }
             }
         } else markup += '<p class="field-note">程序从这里开始，沿右侧端口的连线依次执行。</p>';
+        if (legacyHandsUp(n)) markup += '<p class="field-note">当前是原课程全身举手。可将本次调用改为仅调肩部的取物准备，原动作定义继续保留。</p>' +
+            '<button id="convert-grasp" class="form-button">改为取物准备</button>';
+        if (legacyBodyLean(n)) markup += '<p class="field-note">当前是旧版前倾轨迹。可将本次调用替换为可放入手臂、夹爪动作的前倾积木，原动作组定义继续保留。</p>' +
+            '<button id="convert-lean" class="form-button">改为前倾动作容器</button>';
+        if (armOnly) markup += '<p class="field-note">当前处于身体前倾或屈膝内部，手臂和夹爪动作仅限 13～20 号。左右手可分别设置。</p>';
         if (n.type !== "start") markup += '<div class="field-footer"><button class="danger" id="delete-block">' + icon("trash") + '移除积木</button></div>';
         el.innerHTML = markup;
         if (innerPath.length) el.querySelector(".selected-type").after(stepNavigation(location));
@@ -945,19 +1168,48 @@
             {edit: openModule, bind, loopCount: flow.enclosingCount(project, location)}));
         if (core.branchKeys(n.type).length) el.querySelector(".field-footer").before(branchList(n, location));
         if ($("field-duration")) bind($("field-duration"), (q, v) => { q.duration_ms = v; });
-        if (n.type === "move_joint") {
+        if (["move_joint", "head_yaw", "head_pitch"].includes(n.type)) {
             const angle = $("field-angle"), slider = $("angle-slider");
             bind(angle, (q, v) => { q.target_deg = v; slider.value = v; });
-            bindSelect($("field-joint"), value => changeJoint(Number(value), q => q));
+            if ($("field-joint")) bindSelect($("field-joint"), value => changeJoint(Number(value), q => q));
             slider.oninput = () => { angle.value = slider.value; angle.oninput(); };
             slider.onchange = () => angle.onchange();
+        } else if (n.type === "turn_left") {
+            const angle = $("field-angle"), slider = $("angle-slider");
+            bind(angle, (q, v) => { q.angle_deg = v; slider.value = v; });
+            slider.oninput = () => { angle.value = slider.value; angle.oninput(); };
+            slider.onchange = () => angle.onchange();
+        } else if (n.type === "walk_distance") {
+            const distance = $("field-distance"), step = $("field-step");
+            // Both fields commit as one pair. A non-divisible pair is rejected
+            // without changing the project; a valid pair updates both baselines
+            // so Esc restores exactly what is stored.
+            const apply = source => value => {
+                distance.setCustomValidity("");
+                step.setCustomValidity("");
+                const distance_cm = source === "distance" ? value : distance.valueAsNumber;
+                const step_cm = source === "step" ? value : step.valueAsNumber;
+                set(q => { q.distance_cm = distance_cm; q.step_cm = step_cm; }, {fields: false, raise: true});
+                distance.defaultValue = distance.value;
+                step.defaultValue = step.value;
+            };
+            bindInput(distance, apply("distance"));
+            bindInput(step, apply("step"));
+        } else if (n.type === "gripper") {
+            bindSelect($("gripper-hand"), hand => set(q => { q.hand = hand; }));
+            if ($("gripper-right")) bind($("gripper-right"), (q, v) => { q.right_deg = v; });
+            if ($("gripper-left")) bind($("gripper-left"), (q, v) => { q.left_deg = v; });
+        } else if (n.type === "prepare_grasp") {
+            bind($("grasp-pitch"), (q, v) => { q.pitch_deg = v; });
+            bind($("grasp-roll"), (q, v) => { q.roll_deg = v; });
+            bindSelect($("grasp-arm"), arm => set(q => { core.switchGraspArm(q, arm); }));
         } else if (n.type === "pose") {
             p.targets.forEach((_, i) => {
                 bindSelect($("target-" + i), value => changeJoint(Number(value), q => q.targets[i]));
                 bind($("deg-" + i), (q, v) => { q.targets[i].target_deg = v; });
             });
             el.querySelectorAll(".rm-target").forEach(b => b.onclick = () => set(q => { q.targets.splice(Number(b.dataset.i), 1); }));
-            $("add-target").onclick = () => set(q => { const used = q.targets.map(t => t.joint_id); const joint_id = Array.from({length: 22}, (_, i) => i + 1).find(i => !used.includes(i)); q.targets.push({joint_id, target_deg: 0}); });
+            $("add-target").onclick = () => set(q => { const used = q.targets.map(t => t.joint_id); const joint_id = editableJointIds.find(i => !used.includes(i)); q.targets.push({joint_id, target_deg: 0}); });
         } else if (n.type === "call_action") {
             const picker = $("field-action"), choices = [];
             for (const {label, entries} of actionLibrary.groups(project.actions)) {
@@ -979,6 +1231,16 @@
             $("edit-module").onclick = () => openModule(p.module_id);
         }
         if (trackDownload) $("export-group-track").onclick = trackDownload;
+        if ($("convert-grasp")) $("convert-grasp").onclick = () => change(draft => {
+            const step = flow.step(draft, location, true);
+            step.type = "prepare_grasp";
+            step.params = {...core.graspPreparation};
+        });
+        if ($("convert-lean")) $("convert-lean").onclick = () => change(draft => {
+            const step = flow.step(draft, location, true);
+            step.type = "body_lean";
+            step.params = {offset_deg: 1, body: []};
+        }, {fit: true});
         if ($("delete-block")) $("delete-block").onclick = removeSelected;
     }
     function highlight(line) {
@@ -1164,7 +1426,7 @@
                 const keys = core.branchKeys(step.type);
                 if (!keys.length) return;
                 const location = owner + "第 " + (i + 1) + " 步";
-                if (keys.every(key => !core.branchSteps(step, key).length))
+                if (!["body_lean", "knee_bend"].includes(step.type) && keys.every(key => !core.branchSteps(step, key).length))
                     notes.push(location + (step.type === "repeat" ? "为空循环" : "的两个分支均跳过"));
                 for (const key of keys) {
                     if (step.params[key]) checkSteps(step.params[key], location + " / " + core.branchName(step.type, key));
@@ -1307,6 +1569,9 @@
     };
     document.addEventListener("keydown", e => {
         if (e.defaultPrevented || e.isComposing || document.querySelector("dialog[open]")) return;
+        if (e.key === "Escape" && canvasArea.classList.contains("is-fullscreen")) {
+            e.preventDefault(); setCanvasFullscreen(false); return;
+        }
         if (e.key === "Escape" && !$("model-settings-panel").hidden) {
             e.preventDefault(); settingsView.close(); return;
         }

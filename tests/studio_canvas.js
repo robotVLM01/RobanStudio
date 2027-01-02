@@ -16,7 +16,9 @@ async page => {
         await app.goto(page.url());
         await app.locator("#project-menu summary").click();
         await click("新建工程");
-        for (const name of ["点头", "举手", "鞠躬"]) await click("插入动作组 " + name);
+        await click("插入动作组 点头");
+        await click("插入举手 · 取物准备");
+        await click("插入动作组 鞠躬");
         await connect(0, 2);
         await connect(2, 1);
         await connect(1, 3);

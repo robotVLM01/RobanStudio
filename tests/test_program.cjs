@@ -50,17 +50,17 @@ test("the loop example reuses matching versions without changing edited course m
     const insert = () => window.RobanExamples.firstTurn(p, () => "course_" + ++serial);
     const original = insert();
     assert.deepEqual(insert(), original);
-    assert.deepEqual(p.modules.map(m => m.name), ["举手", "点头"]);
+    assert.deepEqual(p.modules.map(m => m.name), ["举手(可自由设定版)", "点头"]);
     const edited = p.modules[0];
     const firstKey = edited.nodes[1].params;
-    Object.values(firstKey.points)[0][0] += 0.1;
+    firstKey.pitch_deg -= 0.1;
     const saved = structuredClone(edited);
     p.nodes[1].params = insert();
     assert.equal(p.modules.length, 3);
     assert.deepEqual(edited, saved);
     const {code, usedModules} = core.compile(p);
     assert.deepEqual(usedModules.map(m => m.id), ["course_2", "course_3"]);
-    assert.match(code, /if turn_1 == 1:\n +module_2\(\)  # 举手\n +else:\n +module_1\(\)  # 点头/);
+    assert.match(code, /if turn_1 == 1:\n +module_2\(\)  # 举手\(可自由设定版\)\n +else:\n +module_1\(\)  # 点头/);
 });
 
 test("the Agent exposes course groups but only imports references of accepted steps", () => {
@@ -90,15 +90,15 @@ test("the offline example matches real Python metadata, round-trips and compiles
     const plan = greeting();
     assert.deepEqual(program.prepare(program.describe(plan), actions, [], inspect), plan);
     const p = project(plan);
-    assert.deepEqual(p.actions.map(a => a.id).sort(), ["bodyhub_hands_up", "bodyhub_nod", "center_head"]);
+    assert.deepEqual(p.actions.map(a => a.id).sort(), ["bodyhub_nod", "center_head"]);
     assert.equal(p.nodes[2].params.condition_id, p.modules[0].id);
     assert.equal(p.nodes[2].params.else_module_id, p.modules[2].id);
     assert.equal(plan.steps[1].params.condition_id, "red_ball");
     const restored = JSON.parse(JSON.stringify(p));
-    for (const {code} of [core.compile(restored), runner(restored)]) {
-        assert.match(code, /confirmed\(lambda: module_1\(\), 2, 5\)/);
+    for (const [mode, {code}] of [core.compile(restored), runner(restored)].entries()) {
+        assert.match(code, mode === 0 ? /confirmed\(lambda: module_1\(\), 2, 5\)/ : /trace_condition\(lambda: module_1\(\), 2, 5, True/);
         assert.doesNotMatch(code, /from std_msgs.msg import Bool/);
-        assert.match(code, /def action_3\(\):/);
+        assert.match(code, /def action_2\(\):/);
     }
     p.modules[0].inputs[0].default = 9999;
     assert.throws(() => runner(p), /输入输出/);
@@ -163,6 +163,158 @@ test("revising a connected program sends only public inputs and preserves detach
     assert.throws(() => program.replaceRange(p, updated.ordered, ordered.slice(1), replacement), /已更改/);
     program.replaceRange(p, updated.ordered, updated.ordered.slice(1, 3), [{...wait(120), id: "combined"}]);
     assert.deepEqual(core.compile(p).ordered.map(s => s.id), ["0", "combined", "new_2"]);
+});
+
+test("a nested lean survives draft, canvas and module-reference round trips", () => {
+    const hands = {id: "hand_pose", name: "右爪轨迹", tracks: {
+        19: [[[500, -25], [0, 0], [0, 0]]]
+    }};
+    const proposed = draft([step("repeat", {count: 2, body: [step("body_lean", {body: [
+        step("if_bool", {condition_id: "ready", body: [call("grip")],
+            otherwise: [step("call_action", {action_id: hands.id})]}), wait(700)
+    ]})]})], [
+        {id: "ready", name: "准备完成", kind: "python", source: "def ready(robot):\n    return True"},
+        group("grip", step("prepare_grasp", {arm: "left", pitch_deg: 30, roll_deg: 60, duration_ms: 1000}), call("claw")),
+        group("claw", step("gripper", {hand: "left", right_deg: -25, left_deg: 25, duration_ms: 500}))
+    ]);
+    const untouched = structuredClone(proposed);
+    const plan = program.prepare(proposed, [hands], [], inspect);
+    assert.deepEqual(program.prepare(program.describe(plan), [hands], [], inspect), plan);
+
+    let serial = 0;
+    const accepted = program.instantiate(plan, () => "accepted_" + ++serial);
+    const branch = accepted.steps[0].params.body[0].params.body[0];
+    assert.equal(branch.params.condition_id, "accepted_1");
+    assert.equal(branch.params.body[0].params.module_id, "accepted_2");
+    assert.equal(accepted.modules[1].nodes[2].params.module_id, "accepted_3");
+    assert.deepEqual([...accepted.actionIds], [hands.id], "nested arm trajectories remain deployable dependencies");
+    assert.deepEqual(proposed, untouched, "acceptance must not rewrite IDs in the editable draft");
+
+    const p = project(plan);
+    p.actions = [hands];
+    p.version = core.projectVersion(p);
+    assert.equal(p.version, 2);
+    const compiled = core.compile(p);
+    const decorated = structuredClone(compiled.ordered);
+    for (const node of core.walkSteps(decorated)) {
+        node.sourceDraft = {source: "private canvas annotation"};
+        node.x = 999;
+    }
+    const editable = program.fromCanvas(decorated);
+    assert.doesNotMatch(JSON.stringify(editable), /sourceDraft|private canvas annotation|"x":|"id":/);
+    assert.deepEqual(editable.steps, p.nodes.slice(1).map(({type, params}) => ({type, params})));
+    const unused = {id: "unused", name: "未选中的旧草稿", nodes: [], edges: []};
+    const restoredPlan = program.prepare(editable, [hands], [...p.modules, unused], inspect);
+    const restored = project(restoredPlan);
+    restored.actions = [hands];
+    restored.modules = p.modules;
+    restored.version = core.projectVersion(restored);
+    assert.equal(core.compile(restored).code, compiled.code);
+    const unsafeModules = structuredClone(p.modules);
+    unsafeModules[2].nodes[1] = {...step("head_pitch", {target_deg: 0, duration_ms: 500}), id: "1", x: 196, y: 80};
+    assert.throws(() => program.prepare(editable, [hands], unsafeModules, inspect), /13 至 20/);
+});
+
+test("program preparation validates saved action tracks inside lean bodies", () => {
+    const saved = joint => ({id: "saved", name: "保存动作", tracks: {
+        [joint]: [[[500, 0], [0, 0], [0, 0]]]
+    }});
+    const proposed = draft([step("body_lean", {body: [step("call_action", {action_id: "saved"})]})]);
+    const plan = program.prepare(proposed, [saved(13)], [], inspect);
+    assert.deepEqual([...program.instantiate(plan, () => "unused").actionIds], ["saved"]);
+    assert.throws(() => program.prepare(proposed, [saved(22)], [], inspect), /所有轨迹须属于 13 至 20/);
+    assert.throws(() => program.prepare(draft([step("body_lean", {
+        body: [], duration_ms: 500
+    })]), [], [], inspect), /不支持的 body_lean 参数/);
+    assert.doesNotThrow(() => program.prepare(draft([step("body_lean", {body: []})]), [], [], inspect));
+});
+
+test("relative lean offsets survive draft, canvas, JSON and real backend export round trips", () => {
+    for (const offset_deg of [0, 0.5, 1, 30]) {
+        const proposed = draft([step("body_lean", {offset_deg, body: [step("knee_bend", {body: [
+            step("gripper", {hand: "right", right_deg: -25, left_deg: 0, duration_ms: 500}), wait(1500)
+        ]})]})]);
+        const original = structuredClone(proposed);
+        const prepared = program.prepare(proposed, [], [], inspect);
+        const described = program.describe(prepared);
+        assert.equal(described.steps[0].params.offset_deg, offset_deg);
+        assert.deepEqual(program.prepare(described, [], [], inspect), prepared);
+        const saved = JSON.parse(JSON.stringify(project(prepared)));
+        saved.version = core.projectVersion(saved);
+        assert.equal(saved.nodes[1].params.offset_deg, offset_deg);
+        const compiled = core.compile(saved);
+        const canvas = program.fromCanvas(compiled.ordered);
+        assert.equal(canvas.steps[0].params.offset_deg, offset_deg);
+        assert.deepEqual(program.prepare(canvas, [], [], inspect).steps, prepared.steps);
+        const exported = runner(saved);
+        assert.match(exported.code, new RegExp("with body_lean_pose\\(" + String(offset_deg).replace(".", "\\.") + "\\):"));
+        assert.match(exported.code, /with knee_bend_pose\(\):/);
+        assert.deepEqual(proposed, original, "parameter export must not mutate the editable draft");
+    }
+    for (const offset_deg of [-1, 31, NaN, Infinity, "1", null, true])
+        assert.throws(() => program.prepare(draft([step("body_lean", {offset_deg, body: []})]), [], [], inspect));
+});
+
+test("authoring accepts metadata-only module references outside posture scopes", () => {
+    const available = [
+        {id: "known", name: "已有停留", kind: "steps"},
+        {id: "ready", name: "已有判断", kind: "python", inputs: [], returnsValue: true, uses: []}
+    ];
+    const proposed = draft([call("known"), step("if_bool", {
+        condition_id: "ready", module_id: "wrapper"
+    })], [group("wrapper", call("known"))]);
+    const plan = program.prepare(proposed, [], available, inspect);
+    assert.deepEqual(plan.steps, proposed.steps);
+    assert.equal(plan.modules.length, 1);
+    assert.equal(plan.modules[0].nodes[1].params.module_id, "known");
+});
+
+test("posture scopes reject metadata-only motion references directly and through modules", () => {
+    const available = [{id: "known", name: "已有停留", kind: "steps"}];
+    for (const type of ["body_lean", "knee_bend"]) {
+        assert.throws(() => program.prepare(draft([step(type, {body: [call("known")]})]),
+            [], available, inspect), /13 至 20/);
+        assert.throws(() => program.prepare(draft([step(type, {body: [call("wrapper")]})],
+            [group("wrapper", call("known"))]), [], available, inspect), /13 至 20/);
+    }
+});
+
+test("referenced implementations retain recursive posture and structure validation", () => {
+    const prepared = program.prepare(draft([call("outer")], [
+        group("outer", call("inner")),
+        group("inner", step("gripper", {hand: "right", right_deg: -25, left_deg: 0, duration_ms: 500}))
+    ]), [], [], inspect);
+    for (const type of ["body_lean", "knee_bend"]) {
+        const proposed = draft([step(type, {body: [call("outer")]})]);
+        assert.doesNotThrow(() => program.prepare(proposed, [], prepared.modules, inspect));
+        const unsafe = structuredClone(prepared.modules);
+        unsafe[1].nodes[1] = {...step("head_pitch", {target_deg: 0, duration_ms: 500}),
+            id: "1", x: 196, y: 80};
+        assert.throws(() => program.prepare(proposed, [], unsafe, inspect), /13 至 20/);
+    }
+    const partial = {...prepared.modules[0]};
+    delete partial.edges;
+    assert.throws(() => program.prepare(draft([call("outer")]), [],
+        [partial, prepared.modules[1]], inspect), /需要节点和连线列表/);
+});
+
+test("a knee inside a lean survives public program preparation and module remapping", () => {
+    const proposed = draft([step("body_lean", {body: [call("kneel")]})], [
+        group("kneel", step("knee_bend", {body: [call("hand"), wait(3200)]})),
+        group("hand", step("gripper", {hand: "right", right_deg: -25, left_deg: 0, duration_ms: 1000}))
+    ]);
+    const plan = program.prepare(proposed, [], [], inspect);
+    assert.deepEqual(program.prepare(program.describe(plan), [], [], inspect), plan);
+    const p = project(plan);
+    p.version = core.projectVersion(p);
+    assert.equal(p.version, 2);
+    const compiled = core.compile(p);
+    const publicPlan = program.fromCanvas(compiled.ordered);
+    assert.deepEqual(program.prepare(publicPlan, [], p.modules, inspect).steps, publicPlan.steps);
+    assert.match(runner(p).code, /with knee_bend_pose\(\):/);
+    const invalid = structuredClone(proposed);
+    invalid.modules[1].steps = [step("body_lean", {body: []})];
+    assert.throws(() => program.prepare(invalid, [], [], inspect), /屈膝.*身体前倾/);
 });
 
 test("revision identity ignores layout but detects reordered, changed and removed steps", () => {
@@ -243,4 +395,48 @@ test("a predicate belongs in a condition and a known non-boolean result cannot d
     for (const text of ["1", "None", "'yes'"]) {
         assert.throws(() => program.prepare(draft([branch], [source(text), group("pause", wait(1))]), [], [], inspect), /判断/);
     }
+});
+
+test("the pick/place task library exposes variable-distance walking as a native block", () => {
+    const groups = window.RobanCourseGroups;
+    const template = groups.sections.flatMap(section => section.entries).find(entry => entry.courseId === "task_walk_distance");
+    assert.ok(template, "缺少可变距离行走动作组");
+    assert.equal(template.name, "可变距离行走");
+    assert.equal(template.nativeType, "walk_distance");
+    assert.deepEqual(template.steps.map(step => step.type), ["walk_distance"]);
+    assert.deepEqual(template.steps[0].params, {distance_cm: 22, step_cm: 5.5});
+    const fixed = groups.sections.flatMap(section => section.entries).find(entry => entry.name.startsWith("固定距离行走"));
+    assert.equal(fixed, undefined, "旧的固定距离行走动作组应已移除");
+    const p = {modules: [], actions: []};
+    const moduleId = groups.include(p.modules, template, () => "walk_module");
+    const nodes = [{type: "start", params: {}, id: "0", x: 0, y: 0},
+        {type: "call_module", params: {module_id: moduleId}, id: "1", x: 196, y: 0}];
+    const project = {version: 1, name: "可变距离行走", actions: [], modules: p.modules,
+        nodes, edges: [{from: "0", to: "1"}]};
+    const {code} = core.compile(project);
+    assert.match(code, /def walk_forward\(distance_cm, step_cm\):/);
+    assert.match(code, /walk_forward\(22, 5\.5\)/);
+    assert.match(code, /bodycli\.BodyhubClient\(2\)/);
+    assert.match(code, /body\.walking\(step_m, 0\.0, 0\.0\)/);
+    assert.match(code, /SetBodyhubTo_setStatus\(2\)/);
+    assert.match(code, /save_joint_pose\(\)/);
+    assert.match(code, /restore_joint_pose\(saved\)/);
+    assert.doesNotMatch(code, /course_\d+_walk_distance/);
+});
+
+test("the backward single-step group compiles a registered backward walking function", () => {
+    const groups = window.RobanCourseGroups;
+    const template = groups.sections.flatMap(section => section.entries).find(entry => entry.name === "后退");
+    assert.ok(template, "缺少后退动作组");
+    const p = {modules: [], actions: []};
+    const moduleId = groups.include(p.modules, template, () => "walk_back_module");
+    const nodes = [{type: "start", params: {}, id: "0", x: 0, y: 0},
+        {type: "call_module", params: {module_id: moduleId}, id: "1", x: 196, y: 0}];
+    const project = {version: 1, name: "后退", actions: [], modules: p.modules,
+        nodes, edges: [{from: "0", to: "1"}]};
+    const {code} = core.compile(project);
+    assert.match(code, /def course_1_walk_backward\(step_cm=5\.0\):/);
+    assert.match(code, /step_m = -step_cm \/ 100\.0/);
+    assert.match(code, /body\.walking\(step_m, 0\.0, 0\.0\)/);
+    assert.match(code, /course_1_walk_backward\(\)/);
 });

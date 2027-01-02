@@ -1,0 +1,333 @@
+{
+  "version": 2,
+  "name": "右臂13/14/15可调标定（先肘后肩）",
+  "actions": [],
+  "modules": [
+    {
+      "id": "module_98bc961d-0329-4685-a258-059a26474ac1",
+      "courseId": "task_body_lean",
+      "name": "身体前倾",
+      "source": "身体前倾.act.json · 仅 3、9 号舵机",
+      "nodes": [
+        {
+          "id": "step_0",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "step_1",
+          "type": "track_keyframe",
+          "params": {
+            "time_ms": 1500,
+            "points": {
+              "3": [
+                23,
+                [
+                  -450,
+                  0
+                ],
+                [
+                  297,
+                  0
+                ]
+              ],
+              "9": [
+                -23,
+                [
+                  -450,
+                  0
+                ],
+                [
+                  297,
+                  0
+                ]
+              ]
+            }
+          },
+          "x": 236,
+          "y": 80
+        },
+        {
+          "id": "step_2",
+          "type": "track_keyframe",
+          "params": {
+            "time_ms": 2490,
+            "points": {
+              "3": [
+                23,
+                [
+                  -297,
+                  0
+                ],
+                [
+                  243,
+                  0
+                ]
+              ],
+              "9": [
+                -23,
+                [
+                  -297,
+                  0
+                ],
+                [
+                  243,
+                  0
+                ]
+              ]
+            }
+          },
+          "x": 432,
+          "y": 80
+        },
+        {
+          "id": "step_3",
+          "type": "track_keyframe",
+          "params": {
+            "time_ms": 3300,
+            "points": {
+              "3": [
+                16.5,
+                [
+                  -243,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ]
+              ],
+              "9": [
+                -16.5,
+                [
+                  -243,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ]
+              ]
+            }
+          },
+          "x": 628,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "step_0",
+          "to": "step_1"
+        },
+        {
+          "from": "step_1",
+          "to": "step_2"
+        },
+        {
+          "from": "step_2",
+          "to": "step_3"
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "params": {},
+      "x": 40,
+      "y": 80
+    },
+    {
+      "id": "adjust_elbow_15",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 15,
+        "target_deg": -60,
+        "duration_ms": 1500
+      },
+      "x": 628,
+      "y": 80
+    },
+    {
+      "id": "adjust_shoulder_pitch_13",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 13,
+        "target_deg": -40,
+        "duration_ms": 1500
+      },
+      "x": 824,
+      "y": 80
+    },
+    {
+      "id": "adjust_shoulder_roll_14",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 14,
+        "target_deg": -50,
+        "duration_ms": 1500
+      },
+      "x": 1020,
+      "y": 80
+    },
+    {
+      "id": "block_ffc9b7c3-d49f-413b-800a-51a62bcc87d0",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 13,
+        "target_deg": -80,
+        "duration_ms": 1500
+      },
+      "x": 1412,
+      "y": 80
+    },
+    {
+      "id": "block_efea64c5-bdce-4048-9431-02b8e89c90b8",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 15,
+        "target_deg": -80,
+        "duration_ms": 1500
+      },
+      "x": 1216,
+      "y": 80
+    },
+    {
+      "id": "block_05769277-46b4-45af-895d-5dd3b8428f73",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 15,
+        "target_deg": -31.2,
+        "duration_ms": 1500
+      },
+      "x": 1608,
+      "y": 80
+    },
+    {
+      "id": "block_7670127b-4969-4a26-ace5-3435c0b4e1c0",
+      "type": "move_joint",
+      "params": {
+        "joint_id": 14,
+        "target_deg": -33.7,
+        "duration_ms": 1500
+      },
+      "x": 1804,
+      "y": 80
+    },
+    {
+      "id": "block_71cf10f6-786b-4519-9903-4b30eb8b01cb",
+      "type": "gripper",
+      "params": {
+        "hand": "right",
+        "right_deg": -35,
+        "left_deg": 0,
+        "duration_ms": 1500
+      },
+      "x": 2000,
+      "y": 80
+    },
+    {
+      "id": "block_d91f44d8-5637-47e0-b69e-fdd9c4d22eef",
+      "type": "body_lean",
+      "params": {
+        "offset_deg": 12,
+        "body": [
+          {
+            "type": "wait",
+            "params": {
+              "duration_ms": 2000
+            }
+          },
+          {
+            "type": "move_joint",
+            "params": {
+              "joint_id": 15,
+              "target_deg": -31.2,
+              "duration_ms": 1000
+            }
+          },
+          {
+            "type": "gripper",
+            "params": {
+              "hand": "right",
+              "right_deg": -15,
+              "left_deg": 0,
+              "duration_ms": 1500
+            }
+          }
+        ]
+      },
+      "x": 2196,
+      "y": 80
+    },
+    {
+      "id": "block_c160bc3e-abff-469a-8603-398b7e91cad3",
+      "type": "head_pitch",
+      "params": {
+        "target_deg": 30,
+        "duration_ms": 1000
+      },
+      "x": 236,
+      "y": 80
+    },
+    {
+      "id": "block_ef2e64ad-5c7d-4aa9-b841-e038c75a50a5",
+      "type": "head_yaw",
+      "params": {
+        "target_deg": -15,
+        "duration_ms": 1000
+      },
+      "x": 432,
+      "y": 80
+    }
+  ],
+  "edges": [
+    {
+      "from": "block_efea64c5-bdce-4048-9431-02b8e89c90b8",
+      "to": "block_ffc9b7c3-d49f-413b-800a-51a62bcc87d0"
+    },
+    {
+      "from": "block_ffc9b7c3-d49f-413b-800a-51a62bcc87d0",
+      "to": "block_05769277-46b4-45af-895d-5dd3b8428f73"
+    },
+    {
+      "from": "block_05769277-46b4-45af-895d-5dd3b8428f73",
+      "to": "block_7670127b-4969-4a26-ace5-3435c0b4e1c0"
+    },
+    {
+      "from": "start",
+      "to": "block_c160bc3e-abff-469a-8603-398b7e91cad3"
+    },
+    {
+      "from": "adjust_elbow_15",
+      "to": "adjust_shoulder_pitch_13"
+    },
+    {
+      "from": "adjust_shoulder_pitch_13",
+      "to": "adjust_shoulder_roll_14"
+    },
+    {
+      "from": "adjust_shoulder_roll_14",
+      "to": "block_efea64c5-bdce-4048-9431-02b8e89c90b8"
+    },
+    {
+      "from": "block_7670127b-4969-4a26-ace5-3435c0b4e1c0",
+      "to": "block_71cf10f6-786b-4519-9903-4b30eb8b01cb"
+    },
+    {
+      "from": "block_71cf10f6-786b-4519-9903-4b30eb8b01cb",
+      "to": "block_d91f44d8-5637-47e0-b69e-fdd9c4d22eef"
+    },
+    {
+      "from": "block_c160bc3e-abff-469a-8603-398b7e91cad3",
+      "to": "block_ef2e64ad-5c7d-4aa9-b841-e038c75a50a5"
+    },
+    {
+      "from": "block_ef2e64ad-5c7d-4aa9-b841-e038c75a50a5",
+      "to": "adjust_elbow_15"
+    }
+  ]
+}

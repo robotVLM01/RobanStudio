@@ -202,8 +202,9 @@
     function programPreview(plan, actions, modules, previous, revise) {
         const preview = element("section", "program-preview");
         const catalogue = [...modules, ...plan.modules];
-        const names = {move_joint: "关节转到", pose: "同步姿态", wait: "等待", if_bool: "如果…否则",
-            repeat: "循环", call_action: "轨迹", call_module: "模块"};
+        const names = {move_joint: "关节转到", pose: "同步姿态", prepare_grasp: "举手 · 取物准备", wait: "等待", if_bool: "如果…否则",
+            head_yaw: "摆头", head_pitch: "低头", gripper: "开闭夹爪", turn_left: "左转", walk_distance: "可变距离行走",
+            body_lean: "身体前倾", knee_bend: "屈膝", repeat: "循环", call_action: "轨迹", call_module: "模块"};
         const byId = new Map(catalogue.map(m => [m.id, m]));
         function inputDetails({type, params: p}) {
             const target = byId.get(type === "if_bool" ? p.condition_id : p.module_id);
@@ -359,6 +360,20 @@
             });
             example.className = "agent-example";
             welcome.append(example);
+            const shapes = button("预览内置流程 · 红球与红方块验收", () => {
+                target.value = "program";
+                reviewProgram(addTurn("红球与红方块视觉验收 · 内置示例"), window.RobanExamples.redShapeTest(), [], latest, true);
+                updateControls();
+            });
+            shapes.className = "agent-example";
+            welcome.append(shapes);
+            const sides = button("预览内置流程 · 红球与红方块左右验收", () => {
+                target.value = "program";
+                reviewProgram(addTurn("红球与红方块左右视觉验收 · 内置示例"), window.RobanExamples.redShapeSideTest(), [], latest, true);
+                updateControls();
+            });
+            sides.className = "agent-example";
+            welcome.append(sides);
         }
         transcript.append(welcome);
 

@@ -1,0 +1,337 @@
+{
+  "version": 2,
+  "name": "红球与红方块左右视觉验收",
+  "actions": [],
+  "modules": [
+    {
+      "id": "red_square",
+      "name": "识别红方块",
+      "kind": "python",
+      "source": "import cv2\nimport rospy\nfrom cv_bridge import CvBridge\nfrom sensor_msgs.msg import Image\n\n\ndef _red_shape(frame, min_area, min_saturation, min_value, side, split_ratio, max_saturation, hue_low_max, hue_high_min):\n    if not min_area > 0 or not 1 <= min_saturation <= max_saturation <= 255 or not 1 <= min_value <= 255:\n        return 'unknown'\n    if not 0 <= hue_low_max < hue_high_min <= 179:\n        return 'unknown'\n    if side not in ('any', 'left', 'right') or not 0 < split_ratio < 1:\n        return 'unknown'\n    # Segment this object using its calibrated HSV range, then check shape.\n    # Never classify an object from its colour alone.\n    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)\n    low = cv2.inRange(hsv, (0, min_saturation, min_value), (hue_low_max, max_saturation, 255))\n    high = cv2.inRange(hsv, (hue_high_min, min_saturation, min_value), (179, max_saturation, 255))\n    mask = cv2.medianBlur(cv2.bitwise_or(low, high), 3)\n    contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]\n    candidates = []\n    for candidate in contours:\n        if cv2.contourArea(candidate) < min_area:\n            continue\n        (cx, cy), radius = cv2.minEnclosingCircle(candidate)\n        if side == 'any' or (side == 'left' and cx < frame.shape[1] * split_ratio) or (side == 'right' and cx >= frame.shape[1] * split_ratio):\n            candidates.append(candidate)\n    # Ambiguous or clipped silhouettes remain unknown.\n    if len(candidates) != 1:\n        return 'unknown'\n    contour = candidates[0]\n    area = cv2.contourArea(contour)\n    perimeter = cv2.arcLength(contour, True)\n    x, y, width, height = cv2.boundingRect(contour)\n    if x <= 1 or y <= 1 or x + width >= frame.shape[1] - 1 or y + height >= frame.shape[0] - 1:\n        return 'unknown'\n    if perimeter <= 0 or cv2.countNonZero(mask[y:y + height, x:x + width]) < area * 0.85:\n        return 'unknown'\n    hull_area = cv2.contourArea(cv2.convexHull(contour))\n    if hull_area <= 0 or area / hull_area < 0.95:\n        return 'unknown'\n    polygon = cv2.approxPolyDP(contour, 0.025 * perimeter, True)\n    _, sides, _ = cv2.minAreaRect(contour)\n    short_side = min(sides)\n    long_side = max(sides)\n    if short_side <= 0 or long_side <= 0:\n        return 'unknown'\n    aspect = short_side / long_side\n    rectangle_fill = area / (short_side * long_side)\n    _, radius = cv2.minEnclosingCircle(contour)\n    circle_fill = area / (3.141592654 * radius * radius) if radius > 0 else 0\n    corner_polygon = polygon\n    # Small edge irregularities can add a vertex depending on traversal order.\n    # Only try a convex-hull cube candidate for non-round, already convex shapes.\n    if len(polygon) > 6 and circle_fill <= 0.78:\n        hull = cv2.convexHull(contour)\n        hull_polygon = cv2.approxPolyDP(hull, 0.025 * cv2.arcLength(hull, True), True)\n        if len(hull_polygon) in (5, 6):\n            corner_polygon = hull_polygon\n    vertices = len(corner_polygon)\n    right_angles = 0\n    if 4 <= vertices <= 6:\n        for index in range(vertices):\n            point = corner_polygon[index][0]\n            previous = corner_polygon[(index + vertices - 1) % vertices][0]\n            following = corner_polygon[(index + 1) % vertices][0]\n            ax = float(previous[0]) - float(point[0])\n            ay = float(previous[1]) - float(point[1])\n            bx = float(following[0]) - float(point[0])\n            by = float(following[1]) - float(point[1])\n            dot = ax * bx + ay * by\n            lengths = (ax * ax + ay * ay) * (bx * bx + by * by)\n            if lengths > 0 and dot * dot <= 0.12 * lengths:\n                right_angles += 1\n    if vertices == 4 and aspect >= 0.8 and rectangle_fill >= 0.9 and right_angles == 4:\n        return 'square'\n    # A front-facing cube can project to five or six corners. Keep a compact,\n    # straight-sided silhouette with pronounced corners, rather than any hexagon.\n    if vertices in (5, 6) and aspect >= 0.8 and rectangle_fill >= 0.8 and circle_fill <= 0.78 and right_angles >= 2 and cv2.contourArea(corner_polygon) >= area * 0.93:\n        opposite_edges = True\n        if vertices == 6:\n            for index in range(3):\n                first = corner_polygon[index][0]\n                second = corner_polygon[index + 1][0]\n                third = corner_polygon[index + 3][0]\n                fourth = corner_polygon[(index + 4) % 6][0]\n                ax = float(second[0]) - float(first[0])\n                ay = float(second[1]) - float(first[1])\n                bx = float(fourth[0]) - float(third[0])\n                by = float(fourth[1]) - float(third[1])\n                aa = ax * ax + ay * ay\n                bb = bx * bx + by * by\n                dot = ax * bx + ay * by\n                if aa <= 0 or bb <= 0 or dot * dot < 0.81 * aa * bb or min(aa, bb) < 0.4225 * max(aa, bb):\n                    opposite_edges = False\n        if opposite_edges:\n            return 'square'\n    roundness = 12.566370614 * area / (perimeter * perimeter)\n    if len(polygon) >= 7 and aspect >= 0.82 and roundness >= 0.82 and circle_fill >= 0.8:\n        return 'ball'\n    return 'unknown'\n\n\ndef red_square(robot, min_area=180, topic='/camera/color/image_raw', min_saturation=70, min_value=100, side='any', split_ratio=0.5, max_saturation=205, hue_low_max=10, hue_high_min=158):\n    image = rospy.wait_for_message(topic, Image, timeout=3)\n    frame = CvBridge().imgmsg_to_cv2(image, 'bgr8')\n    return _red_shape(frame, min_area, min_saturation, min_value, side, split_ratio, max_saturation, hue_low_max, hue_high_min) == 'square'",
+      "entrypoint": "red_square",
+      "inputs": [
+        {
+          "name": "min_area",
+          "default": 180
+        },
+        {
+          "name": "topic",
+          "default": "/camera/color/image_raw"
+        },
+        {
+          "name": "min_saturation",
+          "default": 70
+        },
+        {
+          "name": "min_value",
+          "default": 100
+        },
+        {
+          "name": "side",
+          "default": "any"
+        },
+        {
+          "name": "split_ratio",
+          "default": 0.5
+        },
+        {
+          "name": "max_saturation",
+          "default": 205
+        },
+        {
+          "name": "hue_low_max",
+          "default": 10
+        },
+        {
+          "name": "hue_high_min",
+          "default": 158
+        }
+      ],
+      "actionIds": [],
+      "uses": [],
+      "returnsValue": true,
+      "description": "按本次四组取色校准：H=0～10 或 158～179，S=70～205，V=100～255；颜色与完整近方形或受控视角立方体投影轮廓共同判断。side 可选 any/left/right，以画面宽度×split_ratio 分侧。本次采样 A=画面右、B=画面左。"
+    },
+    {
+      "id": "red_ball_single",
+      "name": "识别红球（单目标）",
+      "kind": "python",
+      "source": "import cv2\nimport rospy\nfrom cv_bridge import CvBridge\nfrom sensor_msgs.msg import Image\n\n\ndef _red_shape(frame, min_area, min_saturation, min_value, side, split_ratio, max_saturation, hue_low_max, hue_high_min):\n    if not min_area > 0 or not 1 <= min_saturation <= max_saturation <= 255 or not 1 <= min_value <= 255:\n        return 'unknown'\n    if not 0 <= hue_low_max < hue_high_min <= 179:\n        return 'unknown'\n    if side not in ('any', 'left', 'right') or not 0 < split_ratio < 1:\n        return 'unknown'\n    # Segment this object using its calibrated HSV range, then check shape.\n    # Never classify an object from its colour alone.\n    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)\n    low = cv2.inRange(hsv, (0, min_saturation, min_value), (hue_low_max, max_saturation, 255))\n    high = cv2.inRange(hsv, (hue_high_min, min_saturation, min_value), (179, max_saturation, 255))\n    mask = cv2.medianBlur(cv2.bitwise_or(low, high), 3)\n    contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[-2]\n    candidates = []\n    for candidate in contours:\n        if cv2.contourArea(candidate) < min_area:\n            continue\n        (cx, cy), radius = cv2.minEnclosingCircle(candidate)\n        if side == 'any' or (side == 'left' and cx < frame.shape[1] * split_ratio) or (side == 'right' and cx >= frame.shape[1] * split_ratio):\n            candidates.append(candidate)\n    # Ambiguous or clipped silhouettes remain unknown.\n    if len(candidates) != 1:\n        return 'unknown'\n    contour = candidates[0]\n    area = cv2.contourArea(contour)\n    perimeter = cv2.arcLength(contour, True)\n    x, y, width, height = cv2.boundingRect(contour)\n    if x <= 1 or y <= 1 or x + width >= frame.shape[1] - 1 or y + height >= frame.shape[0] - 1:\n        return 'unknown'\n    if perimeter <= 0 or cv2.countNonZero(mask[y:y + height, x:x + width]) < area * 0.85:\n        return 'unknown'\n    hull_area = cv2.contourArea(cv2.convexHull(contour))\n    if hull_area <= 0 or area / hull_area < 0.95:\n        return 'unknown'\n    polygon = cv2.approxPolyDP(contour, 0.025 * perimeter, True)\n    _, sides, _ = cv2.minAreaRect(contour)\n    short_side = min(sides)\n    long_side = max(sides)\n    if short_side <= 0 or long_side <= 0:\n        return 'unknown'\n    aspect = short_side / long_side\n    rectangle_fill = area / (short_side * long_side)\n    _, radius = cv2.minEnclosingCircle(contour)\n    circle_fill = area / (3.141592654 * radius * radius) if radius > 0 else 0\n    corner_polygon = polygon\n    # Small edge irregularities can add a vertex depending on traversal order.\n    # Only try a convex-hull cube candidate for non-round, already convex shapes.\n    if len(polygon) > 6 and circle_fill <= 0.78:\n        hull = cv2.convexHull(contour)\n        hull_polygon = cv2.approxPolyDP(hull, 0.025 * cv2.arcLength(hull, True), True)\n        if len(hull_polygon) in (5, 6):\n            corner_polygon = hull_polygon\n    vertices = len(corner_polygon)\n    right_angles = 0\n    if 4 <= vertices <= 6:\n        for index in range(vertices):\n            point = corner_polygon[index][0]\n            previous = corner_polygon[(index + vertices - 1) % vertices][0]\n            following = corner_polygon[(index + 1) % vertices][0]\n            ax = float(previous[0]) - float(point[0])\n            ay = float(previous[1]) - float(point[1])\n            bx = float(following[0]) - float(point[0])\n            by = float(following[1]) - float(point[1])\n            dot = ax * bx + ay * by\n            lengths = (ax * ax + ay * ay) * (bx * bx + by * by)\n            if lengths > 0 and dot * dot <= 0.12 * lengths:\n                right_angles += 1\n    if vertices == 4 and aspect >= 0.8 and rectangle_fill >= 0.9 and right_angles == 4:\n        return 'square'\n    # A front-facing cube can project to five or six corners. Keep a compact,\n    # straight-sided silhouette with pronounced corners, rather than any hexagon.\n    if vertices in (5, 6) and aspect >= 0.8 and rectangle_fill >= 0.8 and circle_fill <= 0.78 and right_angles >= 2 and cv2.contourArea(corner_polygon) >= area * 0.93:\n        opposite_edges = True\n        if vertices == 6:\n            for index in range(3):\n                first = corner_polygon[index][0]\n                second = corner_polygon[index + 1][0]\n                third = corner_polygon[index + 3][0]\n                fourth = corner_polygon[(index + 4) % 6][0]\n                ax = float(second[0]) - float(first[0])\n                ay = float(second[1]) - float(first[1])\n                bx = float(fourth[0]) - float(third[0])\n                by = float(fourth[1]) - float(third[1])\n                aa = ax * ax + ay * ay\n                bb = bx * bx + by * by\n                dot = ax * bx + ay * by\n                if aa <= 0 or bb <= 0 or dot * dot < 0.81 * aa * bb or min(aa, bb) < 0.4225 * max(aa, bb):\n                    opposite_edges = False\n        if opposite_edges:\n            return 'square'\n    roundness = 12.566370614 * area / (perimeter * perimeter)\n    if len(polygon) >= 7 and aspect >= 0.82 and roundness >= 0.82 and circle_fill >= 0.8:\n        return 'ball'\n    return 'unknown'\n\n\ndef red_ball(robot, min_area=180, topic='/camera/color/image_raw', min_saturation=190, min_value=70, side='any', split_ratio=0.5, max_saturation=255, hue_low_max=10, hue_high_min=170):\n    image = rospy.wait_for_message(topic, Image, timeout=3)\n    frame = CvBridge().imgmsg_to_cv2(image, 'bgr8')\n    return _red_shape(frame, min_area, min_saturation, min_value, side, split_ratio, max_saturation, hue_low_max, hue_high_min) == 'ball'",
+      "entrypoint": "red_ball",
+      "inputs": [
+        {
+          "name": "min_area",
+          "default": 180
+        },
+        {
+          "name": "topic",
+          "default": "/camera/color/image_raw"
+        },
+        {
+          "name": "min_saturation",
+          "default": 190
+        },
+        {
+          "name": "min_value",
+          "default": 70
+        },
+        {
+          "name": "side",
+          "default": "any"
+        },
+        {
+          "name": "split_ratio",
+          "default": 0.5
+        },
+        {
+          "name": "max_saturation",
+          "default": 255
+        },
+        {
+          "name": "hue_low_max",
+          "default": 10
+        },
+        {
+          "name": "hue_high_min",
+          "default": 170
+        }
+      ],
+      "actionIds": [],
+      "uses": [],
+      "returnsValue": true,
+      "description": "按本次四组取色校准：H=0～10 或 170～179，S=190～255，V=70～255；颜色与完整圆形轮廓共同判断。side 可选 any/left/right，以画面宽度×split_ratio 分侧。本次采样 A=画面右、B=画面左。"
+    },
+    {
+      "id": "announce_square_left",
+      "name": "播报：检测到方块在左侧",
+      "description": "视觉确认方块位于画面左侧后调用AIUI语音服务；不控制肩部、肘部、夹爪或行走。语音服务不可用或返回失败时任务报错。",
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "announce",
+          "type": "source_module",
+          "params": {
+            "ref": "announce_square_left"
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "announce"
+        }
+      ]
+    },
+    {
+      "id": "announce_square_right",
+      "name": "播报：检测到方块在右侧",
+      "description": "视觉确认方块位于画面右侧后调用AIUI语音服务；不控制肩部、肘部、夹爪或行走。语音服务不可用或返回失败时任务报错。",
+      "nodes": [
+        {
+          "id": "start",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "announce",
+          "type": "source_module",
+          "params": {
+            "ref": "announce_square_right"
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "start",
+          "to": "announce"
+        }
+      ]
+    }
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "params": {},
+      "x": 40,
+      "y": 80
+    },
+    {
+      "type": "wait",
+      "params": {
+        "duration_ms": 500
+      },
+      "id": "shape_side_1",
+      "x": 236,
+      "y": 80
+    },
+    {
+      "type": "if_bool",
+      "params": {
+        "condition_id": "red_square",
+        "args": {
+          "side": "left"
+        },
+        "samples": 5,
+        "consecutive": 2,
+        "body": [
+          {
+            "type": "wait",
+            "params": {
+              "duration_ms": 1000
+            }
+          },
+          {
+            "type": "call_module",
+            "params": {
+              "module_id": "announce_square_left"
+            }
+          }
+        ],
+        "otherwise": [
+          {
+            "type": "if_bool",
+            "params": {
+              "condition_id": "red_square",
+              "args": {
+                "side": "right"
+              },
+              "samples": 5,
+              "consecutive": 2,
+              "body": [
+                {
+                  "type": "wait",
+                  "params": {
+                    "duration_ms": 2000
+                  }
+                },
+                {
+                  "type": "call_module",
+                  "params": {
+                    "module_id": "announce_square_right"
+                  }
+                }
+              ],
+              "otherwise": [
+                {
+                  "type": "if_bool",
+                  "params": {
+                    "condition_id": "red_ball_single",
+                    "args": {
+                      "side": "left"
+                    },
+                    "samples": 5,
+                    "consecutive": 2,
+                    "body": [
+                      {
+                        "type": "wait",
+                        "params": {
+                          "duration_ms": 3000
+                        }
+                      }
+                    ],
+                    "otherwise": [
+                      {
+                        "type": "if_bool",
+                        "params": {
+                          "condition_id": "red_ball_single",
+                          "args": {
+                            "side": "right"
+                          },
+                          "samples": 5,
+                          "consecutive": 2,
+                          "body": [
+                            {
+                              "type": "wait",
+                              "params": {
+                                "duration_ms": 4000
+                              }
+                            }
+                          ],
+                          "otherwise": [
+                            {
+                              "type": "wait",
+                              "params": {
+                                "duration_ms": 5000
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "id": "shape_side_2",
+      "x": 1020,
+      "y": 80
+    },
+    {
+      "id": "block_f09cb885-e2e2-415e-b2c2-ff242e32c616",
+      "type": "walk_distance",
+      "params": {
+        "distance_cm": 22,
+        "step_cm": 5.5
+      },
+      "x": 432,
+      "y": 80
+    },
+    {
+      "id": "block_690139d3-c468-44f6-b516-87efdfef14f7",
+      "type": "wait",
+      "params": {
+        "duration_ms": 1000
+      },
+      "x": 628,
+      "y": 80
+    },
+    {
+      "id": "block_8184dc1f-5ed1-49eb-963c-7a1e3d33fde7",
+      "type": "head_pitch",
+      "params": {
+        "target_deg": 20,
+        "duration_ms": 1000
+      },
+      "x": 824,
+      "y": 80
+    }
+  ],
+  "edges": [
+    {
+      "from": "start",
+      "to": "shape_side_1"
+    },
+    {
+      "from": "shape_side_1",
+      "to": "block_f09cb885-e2e2-415e-b2c2-ff242e32c616"
+    },
+    {
+      "from": "block_f09cb885-e2e2-415e-b2c2-ff242e32c616",
+      "to": "block_690139d3-c468-44f6-b516-87efdfef14f7"
+    },
+    {
+      "from": "block_690139d3-c468-44f6-b516-87efdfef14f7",
+      "to": "block_8184dc1f-5ed1-49eb-963c-7a1e3d33fde7"
+    },
+    {
+      "from": "block_8184dc1f-5ed1-49eb-963c-7a1e3d33fde7",
+      "to": "shape_side_2"
+    }
+  ]
+}

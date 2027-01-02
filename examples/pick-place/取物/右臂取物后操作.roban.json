@@ -1,0 +1,502 @@
+{
+  "version": 2,
+  "name": "取物后操作",
+  "nodes": [
+    {
+      "id": "s1",
+      "type": "start",
+      "x": 68,
+      "y": 147,
+      "params": {}
+    },
+    {
+      "id": "block_64e2e826-a5da-4716-94e8-11be6f9fe222",
+      "type": "call_module",
+      "params": {
+        "module_id": "module_198764b9-71ee-4547-a1cc-dbe6081d2cac"
+      },
+      "x": 460,
+      "y": 115
+    },
+    {
+      "id": "block_d267c59a-ea07-4814-9f63-a9f2b1df15bd",
+      "type": "turn_left",
+      "params": {
+        "angle_deg": 90
+      },
+      "x": 656,
+      "y": 115
+    },
+    {
+      "id": "block_bb1f13f2-e40e-4fbe-b464-10a915227db9",
+      "type": "walk_distance",
+      "params": {
+        "distance_cm": 33,
+        "step_cm": 5.5
+      },
+      "x": 852,
+      "y": 115
+    },
+    {
+      "id": "block_0c577ec6-e2de-4f40-aba9-f289c14c8201",
+      "type": "call_module",
+      "params": {
+        "module_id": "module_ddc41e7f-ac58-41a3-9136-48dd3d0e2e41"
+      },
+      "x": 1636,
+      "y": 141
+    },
+    {
+      "id": "block_4705b351-e113-41ab-a14b-ef98aa42e4a0",
+      "type": "body_lean",
+      "params": {
+        "body": [
+          {
+            "type": "wait",
+            "params": {
+              "duration_ms": 1000
+            }
+          },
+          {
+            "type": "knee_bend",
+            "params": {
+              "body": [
+                {
+                  "type": "wait",
+                  "params": {
+                    "duration_ms": 1000
+                  }
+                },
+                {
+                  "type": "prepare_grasp",
+                  "params": {
+                    "arm": "right",
+                    "pitch_deg": -30,
+                    "roll_deg": -60.558838,
+                    "duration_ms": 3000
+                  }
+                },
+                {
+                  "type": "gripper",
+                  "params": {
+                    "hand": "right",
+                    "right_deg": -35,
+                    "left_deg": 0,
+                    "duration_ms": 1500
+                  }
+                },
+                {
+                  "type": "wait",
+                  "params": {
+                    "duration_ms": 1000
+                  }
+                },
+                {
+                  "type": "gripper",
+                  "params": {
+                    "hand": "right",
+                    "right_deg": 0,
+                    "left_deg": 0,
+                    "duration_ms": 1500
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "offset_deg": 15
+      },
+      "x": 1440,
+      "y": 116
+    },
+    {
+      "id": "block_58a065af-d737-4932-9452-53b81662ccf1",
+      "type": "prepare_grasp",
+      "params": {
+        "arm": "right",
+        "pitch_deg": -80,
+        "roll_deg": -60.558838,
+        "duration_ms": 3000
+      },
+      "x": 1244,
+      "y": 137
+    },
+    {
+      "id": "slow_lower_right_arm_for_walk",
+      "type": "pose",
+      "params": {
+        "targets": [
+          {
+            "joint_id": 13,
+            "target_deg": 0
+          },
+          {
+            "joint_id": 14,
+            "target_deg": -70
+          },
+          {
+            "joint_id": 15,
+            "target_deg": -15
+          },
+          {
+            "joint_id": 21,
+            "target_deg": 0
+          },
+          {
+            "joint_id": 22,
+            "target_deg": 0
+          }
+        ],
+        "duration_ms": 3000
+      },
+      "x": 264,
+      "y": 115
+    },
+    {
+      "id": "raise_right_arm_after_walk",
+      "type": "pose",
+      "params": {
+        "targets": [
+          {
+            "joint_id": 13,
+            "target_deg": -80
+          },
+          {
+            "joint_id": 14,
+            "target_deg": -33.7
+          },
+          {
+            "joint_id": 15,
+            "target_deg": -31.2
+          },
+          {
+            "joint_id": 21,
+            "target_deg": -15
+          },
+          {
+            "joint_id": 22,
+            "target_deg": 30
+          }
+        ],
+        "duration_ms": 3000
+      },
+      "x": 1048,
+      "y": 115
+    }
+  ],
+  "edges": [
+    {
+      "from": "block_64e2e826-a5da-4716-94e8-11be6f9fe222",
+      "to": "block_d267c59a-ea07-4814-9f63-a9f2b1df15bd"
+    },
+    {
+      "from": "block_d267c59a-ea07-4814-9f63-a9f2b1df15bd",
+      "to": "block_bb1f13f2-e40e-4fbe-b464-10a915227db9"
+    },
+    {
+      "from": "s1",
+      "to": "slow_lower_right_arm_for_walk"
+    },
+    {
+      "from": "block_bb1f13f2-e40e-4fbe-b464-10a915227db9",
+      "to": "raise_right_arm_after_walk"
+    },
+    {
+      "from": "block_4705b351-e113-41ab-a14b-ef98aa42e4a0",
+      "to": "block_0c577ec6-e2de-4f40-aba9-f289c14c8201"
+    },
+    {
+      "from": "block_58a065af-d737-4932-9452-53b81662ccf1",
+      "to": "block_4705b351-e113-41ab-a14b-ef98aa42e4a0"
+    },
+    {
+      "from": "slow_lower_right_arm_for_walk",
+      "to": "block_64e2e826-a5da-4716-94e8-11be6f9fe222"
+    },
+    {
+      "from": "raise_right_arm_after_walk",
+      "to": "block_58a065af-d737-4932-9452-53b81662ccf1"
+    }
+  ],
+  "actions": [],
+  "modules": [
+    {
+      "id": "module_198764b9-71ee-4547-a1cc-dbe6081d2cac",
+      "courseId": "ros_walk_backward",
+      "name": "后退",
+      "source": "ros_actions_node/scripts/walk_backward.py",
+      "nodes": [
+        {
+          "id": "step_0",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "step_1",
+          "type": "source_module",
+          "params": {
+            "ref": "walk_backward"
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "step_0",
+          "to": "step_1"
+        }
+      ]
+    },
+    {
+      "id": "module_0b769f13-2ebf-441d-a0b0-57450e395d2a",
+      "courseId": "task_body_lean",
+      "name": "身体前倾",
+      "source": "身体前倾.act.json · 仅 3、9 号舵机",
+      "nodes": [
+        {
+          "id": "step_0",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "step_1",
+          "type": "track_keyframe",
+          "params": {
+            "time_ms": 1500,
+            "points": {
+              "3": [
+                23,
+                [
+                  -450,
+                  0
+                ],
+                [
+                  297,
+                  0
+                ]
+              ],
+              "9": [
+                -23,
+                [
+                  -450,
+                  0
+                ],
+                [
+                  297,
+                  0
+                ]
+              ]
+            }
+          },
+          "x": 236,
+          "y": 80
+        },
+        {
+          "id": "step_2",
+          "type": "track_keyframe",
+          "params": {
+            "time_ms": 2490,
+            "points": {
+              "3": [
+                23,
+                [
+                  -297,
+                  0
+                ],
+                [
+                  243,
+                  0
+                ]
+              ],
+              "9": [
+                -23,
+                [
+                  -297,
+                  0
+                ],
+                [
+                  243,
+                  0
+                ]
+              ]
+            }
+          },
+          "x": 432,
+          "y": 80
+        },
+        {
+          "id": "step_3",
+          "type": "track_keyframe",
+          "params": {
+            "time_ms": 3300,
+            "points": {
+              "3": [
+                16.5,
+                [
+                  -243,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ]
+              ],
+              "9": [
+                -16.5,
+                [
+                  -243,
+                  0
+                ],
+                [
+                  0,
+                  0
+                ]
+              ]
+            }
+          },
+          "x": 628,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "step_0",
+          "to": "step_1"
+        },
+        {
+          "from": "step_1",
+          "to": "step_2"
+        },
+        {
+          "from": "step_2",
+          "to": "step_3"
+        }
+      ]
+    },
+    {
+      "id": "module_ddc41e7f-ac58-41a3-9136-48dd3d0e2e41",
+      "courseId": "startup_pose",
+      "name": "回到开机姿态",
+      "source": "/home/lemon/robot_ros_application/catkin_ws/src/bodyhub/config/dxlInitPose.yaml",
+      "nodes": [
+        {
+          "id": "step_0",
+          "type": "start",
+          "params": {},
+          "x": 40,
+          "y": 80
+        },
+        {
+          "id": "step_1",
+          "type": "pose",
+          "params": {
+            "duration_ms": 5000,
+            "targets": [
+              {
+                "joint_id": 1,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 2,
+                "target_deg": -1.81067
+              },
+              {
+                "joint_id": 3,
+                "target_deg": 19.2848
+              },
+              {
+                "joint_id": 4,
+                "target_deg": -34.5006
+              },
+              {
+                "joint_id": 5,
+                "target_deg": -15.2158
+              },
+              {
+                "joint_id": 6,
+                "target_deg": -1.81067
+              },
+              {
+                "joint_id": 7,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 8,
+                "target_deg": 1.81067
+              },
+              {
+                "joint_id": 9,
+                "target_deg": -19.2848
+              },
+              {
+                "joint_id": 10,
+                "target_deg": 34.5006
+              },
+              {
+                "joint_id": 11,
+                "target_deg": 15.2158
+              },
+              {
+                "joint_id": 12,
+                "target_deg": 1.81067
+              },
+              {
+                "joint_id": 13,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 14,
+                "target_deg": -70
+              },
+              {
+                "joint_id": 15,
+                "target_deg": -15
+              },
+              {
+                "joint_id": 16,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 17,
+                "target_deg": 70
+              },
+              {
+                "joint_id": 18,
+                "target_deg": 15
+              },
+              {
+                "joint_id": 19,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 20,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 21,
+                "target_deg": 0
+              },
+              {
+                "joint_id": 22,
+                "target_deg": 0
+              }
+            ]
+          },
+          "x": 236,
+          "y": 80
+        }
+      ],
+      "edges": [
+        {
+          "from": "step_0",
+          "to": "step_1"
+        }
+      ]
+    }
+  ]
+}

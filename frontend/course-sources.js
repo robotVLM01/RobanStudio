@@ -343,6 +343,25 @@
     return analysis_successful and speech_successful
 `);
 
+    // Reuse the AIUI service used by the course's digit announcement. These
+    // fixed messages report the visual branch without acquiring BodyHub control.
+    for (const [side, label] of [["left", "左"], ["right", "右"]]) {
+        const id = "announce_square_" + side;
+        register(id, "播报「检测到方块在" + label + "侧」", "数字识别并播报.py", "speak (square side)", `def ${id}():
+    import sys
+    import rospy
+    from ros_AIUI_node.srv import textToSpeak
+
+    message = u"检测到方块在${label}侧"
+    if sys.version_info[0] < 3:
+        message = message.encode('utf-8')
+    rospy.wait_for_service('/aiui/text_to_speak', timeout=5)
+    response = rospy.ServiceProxy('/aiui/text_to_speak', textToSpeak)(message)
+    if not response.is_success:
+        raise RuntimeError('AIUI square-side announcement failed')
+`);
+    }
+
     register("speak_look_happy", "播报「你看起来很开心」", "tts_lookHappy.py", "text_to_speech", String.raw`def speak_look_happy():
     import subprocess
     import rospy
@@ -3080,6 +3099,107 @@ def main():
 if __name__ == '__main__':
     main()`)]);
 
+    // Legacy fixed-distance forward walk kept only so projects saved with the
+    // old course group still resolve its source reference. New work uses the
+    // native walk_distance block, which validates distance/step and emits
+    // walk_forward() instead of calling this function.
+    register("walk_distance", "可变距离行走（旧版固定 22 cm）", "walk_distance.py", "walk_distance", String.raw`def walk_distance(distance_cm=22, step_cm=5.5):
+    """Walk straight forward by distance_cm using equal steps of at most step_cm."""
+    import math
+    import rospy
+    import rospkg
+    import sys
+    sys.path.append(rospkg.RosPack().get_path('leju_lib_pkg'))
+    import motion.bodyhub_client as bodycli
+    from motion.motionControl import SetBodyhubTo_setStatus
+
+    if not distance_cm > 0:
+        raise ValueError('distance_cm must be positive')
+    if not 0 < step_cm <= 7.0:
+        raise ValueError('step_cm must be within (0, 7]')
+    steps = int(math.ceil(distance_cm / step_cm))
+    step_m = distance_cm / steps / 100.0
+
+    body = bodycli.BodyhubClient(2)
+    if body.walk() != True:
+        raise RuntimeError('BodyHub could not enter walking mode')
+    try:
+        for _ in range(steps):
+            if rospy.is_shutdown():
+                raise rospy.ROSInterruptException('ROS shutdown')
+            if body.walking(step_m, 0.0, 0.0) != 0:
+                raise RuntimeError('Walking command timeout')
+        body.wait_walking_done()
+    finally:
+        restored = SetBodyhubTo_setStatus(2)
+    if restored != True:
+        raise RuntimeError('BodyHub could not return to ready mode after walking')
+`);
+
+    // One medium backward step for the pick/place task library. 5 cm sits in
+    // the middle of the course scripts' 2-7 cm step range.
+    register("walk_backward", "后退", "walk_backward.py", "walk_backward", String.raw`def walk_backward(step_cm=5.0):
+    """Take one backward step with the walking controller."""
+    import rospy
+    import rospkg
+    import sys
+    sys.path.append(rospkg.RosPack().get_path('leju_lib_pkg'))
+    import motion.bodyhub_client as bodycli
+    from motion.motionControl import SetBodyhubTo_setStatus
+
+    if not 0 < step_cm <= 7.0:
+        raise ValueError('step_cm must be within (0, 7]')
+    step_m = -step_cm / 100.0
+
+    body = bodycli.BodyhubClient(2)
+    if body.walk() != True:
+        raise RuntimeError('BodyHub could not enter walking mode')
+    try:
+        if rospy.is_shutdown():
+            raise rospy.ROSInterruptException('ROS shutdown')
+        if body.walking(step_m, 0.0, 0.0) != 0:
+            raise RuntimeError('Walking command timeout')
+        body.wait_walking_done()
+    finally:
+        restored = SetBodyhubTo_setStatus(2)
+    if restored != True:
+        raise RuntimeError('BodyHub could not return to ready mode after walking')
+`);
+    group("ros_walk_backward", "后退", "walk_backward.py", "取放任务", null, [call("walk_backward")]);
+
+    // Legacy fixed 10-degree left turn kept so projects saved before the
+    // adjustable native turn_left block still compile. The action-group entry
+    // was removed; the native block now lives in the task-motion library.
+    register("turn_left", "左转（固定 10°，旧版）", "turn_left.py", "turn_left", String.raw`def turn_left(angle_deg=10.0):
+    """Turn left in place by angle_deg using steps of at most 10 degrees."""
+    import math
+    import rospy
+    import rospkg
+    import sys
+    sys.path.append(rospkg.RosPack().get_path('leju_lib_pkg'))
+    import motion.bodyhub_client as bodycli
+    from motion.motionControl import SetBodyhubTo_setStatus
+
+    if not angle_deg > 0:
+        raise ValueError('angle_deg must be positive')
+    steps = int(math.ceil(angle_deg / 10.0))
+    step_deg = angle_deg / steps
+
+    body = bodycli.BodyhubClient(2)
+    if body.walk() != True:
+        raise RuntimeError('BodyHub could not enter walking mode')
+    try:
+        for _ in range(steps):
+            if rospy.is_shutdown():
+                raise rospy.ROSInterruptException('ROS shutdown')
+            if body.walking(0.0, 0.0, step_deg) != 0:
+                raise RuntimeError('Walking command timeout')
+        body.wait_walking_done()
+    finally:
+        restored = SetBodyhubTo_setStatus(2)
+    if restored != True:
+        raise RuntimeError('BodyHub could not return to ready mode after walking')
+`);
     window.RobanSources = Object.freeze({
         entries: Object.freeze(entries), groups: Object.freeze(groups),
         get: id => functions.get(id),

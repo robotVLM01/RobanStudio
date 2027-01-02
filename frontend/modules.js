@@ -1,10 +1,14 @@
 (() => {
     "use strict";
 
-    const types = {call_action: "调用动作", wait: "等待", move_joint: "关节转到", pose: "同步姿态"};
-    const nestedTypes = {call_module: "调用模块", if_bool: "如果…否则", repeat: "循环"};
+    const types = {call_action: "调用动作", wait: "等待", move_joint: "关节转到", pose: "同步姿态", prepare_grasp: "举手 · 取物准备",
+        head_yaw: "摆头", head_pitch: "低头", gripper: "开闭夹爪", turn_left: "左转", walk_distance: "可变距离行走"};
+    const nestedTypes = {call_module: "调用模块", if_bool: "如果…否则", repeat: "循环", body_lean: "身体前倾", knee_bend: "屈膝"};
     const stepTypes = {...types, sdk_pose: "全身姿态帧", track_keyframe: "轨迹关键帧", course_music: "同步配乐", source_module: "模块"};
     const jointIds = Array.from({length: 22}, (_, index) => index + 1);
+    const armJointIds = jointIds.filter(id => id >= 13 && id <= 20);
+    const armTypes = new Set(["call_action", "wait", "move_joint", "pose", "prepare_grasp", "gripper",
+        "call_module", "if_bool", "repeat"]);
     const core = window.RobanCore;
     const {element, button, field, select, numberField, watchTextareaSize, copySourceButton, flowFields} = window.RobanControls;
     function dialog(title) {
@@ -40,6 +44,10 @@
             }).join(" → ");
         }
         if (step.type === "repeat") return p.count + " 次 · " + sequence("body");
+        if (step.type === "body_lean") return (Object.hasOwn(p, "offset_deg")
+            ? "前倾增量 " + p.offset_deg + "°" : "旧版固定目标 3=23° / 9=−23°") +
+            " → " + sequence("body") + " → 固定等待 2 秒 → 恢复前倾前身体角度";
+        if (step.type === "knee_bend") return "屈膝 → " + sequence("body") + " → 恢复屈膝前腿部姿态";
         if (step.type === "if_bool") {
             const {source, test, sampling} = window.RobanControls.conditionParts(p, modules);
             return [source + " " + test, sampling, "满足时 " + sequence("body"), "否则 " + sequence("otherwise")]
@@ -50,6 +58,12 @@
             return action ? window.RobanControls.resourceName(actions, action) : "";
         }
         if (step.type === "pose") return p.targets.length + " 个关节 · " + p.duration_ms + " ms";
+        if (step.type === "prepare_grasp") return (p.arm === "right" ? "右手" : "左手") +
+            " · 前后 " + p.pitch_deg + "° · 侧摆 " + p.roll_deg + "° · " + p.duration_ms + " ms";
+        if (step.type === "turn_left") return "原地 " + p.angle_deg + "°";
+        if (step.type === "walk_distance") return "行走 " + p.distance_cm + " cm · 步幅 " + p.step_cm + " cm";
+        if (core.taskMotionTypes.includes(step.type)) return core.taskMotionTargets(step.type, p)
+            .map(target => core.jointName(target.joint_id) + " " + target.target_deg + "°").join(" · ") + " · " + p.duration_ms + " ms";
         if (step.type === "move_joint") return core.jointName(p.joint_id) + " · " + p.target_deg + "° · " + p.duration_ms + " ms";
         return p.duration_ms + " ms";
     }
@@ -105,7 +119,7 @@
         el.showModal();
     }
 
-    function open({id, original, scope, steps: initial, capture, actionOptions, modules = [], uid, onSave}) {
+    function open({id, original, scope, steps: initial, capture, actionOptions, actions = actionOptions, modules = [], uid, onSave}) {
         const choices = modules.filter(m => m.id !== id);
         const firstCall = choices.find(m => !core.isCondition(m));
         const pythonModules = choices.filter(m => m.kind === "python");
@@ -132,6 +146,36 @@
             header.append(origin);
         }
         const steps = structuredClone(initial ?? []);
+        // Check references in their complete container context. A knee container
+        // is allowed during a lean, but a knee cannot hide another knee or lean.
+        const safeReferences = new Map();
+        let probeId = "__posture_editor_probe__";
+        while (modules.some(module => module.id === probeId)) probeId += "_";
+        function allowReference(type, reference, insideLean, insideKnee, result) {
+            const params = type === "call_action" ? {action_id: reference.id} : {module_id: reference.id};
+            let item = {type, params};
+            if (insideKnee) item = {type: "knee_bend", params: {body: [item]}};
+            if (insideLean) item = {type: "body_lean", params: {body: [item]}};
+            const probe = {id: probeId, name: "姿态容器范围检查", nodes: [
+                {id: "start", type: "start", params: {}, x: 0, y: 0},
+                {id: "posture", ...item, x: 196, y: 0}
+            ], edges: [{from: "start", to: "posture"}]};
+            try {
+                core.validateModule(probe, actions, choices);
+                result[type].add(reference.id);
+            } catch (_) { /* Invalid or wider motion is not an arm-only choice. */ }
+        }
+        function postureReferences(insideLean, insideKnee) {
+            const key = JSON.stringify([insideLean, insideKnee]);
+            if (!safeReferences.has(key)) {
+                const result = {call_action: new Set(), call_module: new Set()};
+                actionOptions.forEach(action => allowReference("call_action", action, insideLean, insideKnee, result));
+                choices.filter(module => !core.isCondition(module)).forEach(module =>
+                    allowReference("call_module", module, insideLean, insideKnee, result));
+                safeReferences.set(key, result);
+            }
+            return safeReferences.get(key);
+        }
         if (typeof original?.originalSource === "string" && original.originalSource &&
             !(steps.length === 1 && steps[0].params?.source === original.originalSource)) {
             const originalFile = element("details", "module-original");
@@ -180,14 +224,26 @@
             return {...original, id, name: draftName, description: description.value.trim(), nodes, edges};
         }
 
-        function defaults(type, index, loopCount) {
+        function defaults(type, index, loopCount, insideLean = false, insideKnee = false) {
+            const armOnly = insideLean || insideKnee;
             switch (type) {
-                case "call_module": return {module_id: firstCall.id};
+                case "call_module": return {module_id: armOnly
+                    ? choices.find(module => postureReferences(insideLean, insideKnee).call_module.has(module.id))?.id : firstCall.id};
+                case "body_lean": return {offset_deg: 1, body: []};
+                case "knee_bend": return {body: []};
                 case "repeat":
                 case "if_bool": return window.RobanFlow.defaults(type, loopCount);
-                case "call_action": return {action_id: actionOptions[0]?.id ?? ""};
-                case "move_joint": return {joint_id: 22, target_deg: 0, duration_ms: 800};
-                case "pose": return {targets: [{joint_id: 21, target_deg: 0}, {joint_id: 22, target_deg: 0}], duration_ms: 800};
+                case "call_action": return {action_id: (armOnly
+                    ? actionOptions.find(action => postureReferences(insideLean, insideKnee).call_action.has(action.id)) : actionOptions[0])?.id ?? ""};
+                case "move_joint": return {joint_id: armOnly ? 13 : 22, target_deg: 0, duration_ms: 800};
+                case "pose": return {targets: (armOnly ? [13, 14] : [21, 22])
+                    .map(joint_id => ({joint_id, target_deg: 0})), duration_ms: 800};
+                case "prepare_grasp": return {...core.graspPreparation};
+                case "head_yaw":
+                case "head_pitch":
+                case "gripper": return core.taskMotionDefaults(type);
+                case "turn_left": return {...core.turnLeftDefaults};
+                case "walk_distance": return {...core.walkDistanceDefaults};
                 case "sdk_pose": return {angles: Array(22).fill(0), duration_ms: 800, hold_ms: 0};
                 case "course_music": return {file: "", delay_ms: 0};
                 case "source_module": return {name: "自定义函数", entry: "custom_step", source: "def custom_step():\n    pass\n"};
@@ -220,8 +276,8 @@
                 default: return basicStepText(step, actionOptions, modules);
             }
         }
-        function jointSelector(id, used, onChange) {
-            const available = jointIds.filter(n => n === id || !used.includes(n));
+        function jointSelector(id, used, onChange, allowed = jointIds) {
+            const available = allowed.filter(n => n === id || !used.includes(n));
             return select(available.map(n => [n, n + " · " + core.jointName(n)]), id, value => onChange(Number(value)));
         }
 
@@ -303,8 +359,10 @@
             body.append(panel);
         }
 
-        function editParams(body, step, update, rebuild, loopCount) {
+        function editParams(body, step, update, rebuild, loopCount, insideLean = false, insideKnee = false) {
             const p = step.params;
+            const armOnly = insideLean || insideKnee;
+            const allowedJoints = armOnly ? armJointIds : jointIds;
             function numeric(label, object, key, min, max, increment = "any") {
                 return numberField(label, object[key], min, max, increment, v => { object[key] = v; update(); });
             }
@@ -312,7 +370,7 @@
                 return numeric(label, object, key, ...core.limits[id]);
             }
             function addJoint(used, add) {
-                const available = jointIds.filter(id => !used.includes(id));
+                const available = allowedJoints.filter(id => !used.includes(id));
                 if (!available.length) return;
                 const group = element("div", "module-target");
                 const joint = select(available.map(id => [id, id + " · " + core.jointName(id)]), available[0], () => {});
@@ -330,7 +388,7 @@
                 group.append(field("关节", jointSelector(target.joint_id, used, id => {
                     target.joint_id = id;
                     rebuild('[data-joint="' + id + '"] select');
-                })), angle("目标角度（°）", target.joint_id, target, "target_deg"));
+                }, allowedJoints)), angle("目标角度（°）", target.joint_id, target, "target_deg"));
                 if (remove && used.length > 1) group.append(button("移除关节", () => {
                     remove();
                     rebuild(".module-add-joint select");
@@ -338,7 +396,9 @@
                 body.append(group);
             }
             if (Object.hasOwn(nestedTypes, step.type)) {
-                body.append(flowFields(step, choices, change => { change(p); rebuild(); }, {
+                const availableModules = armOnly ? choices.filter(module => core.isCondition(module) ||
+                    postureReferences(insideLean, insideKnee).call_module.has(module.id)) : choices;
+                body.append(flowFields(step, availableModules, change => { change(p); rebuild(); }, {
                     loopCount,
                     bind(input, assign) {
                         input.oninput = () => {
@@ -347,6 +407,36 @@
                         };
                     }
                 }));
+            } else if (step.type === "prepare_grasp") {
+                const [pitch, roll] = core.shoulderTargets(p);
+                body.append(field("取物手臂", select([["right", "右手"], ["left", "左手"]], p.arm, arm => {
+                    core.switchGraspArm(p, arm);
+                    rebuild();
+                })), angle("肩前后摆目标角度（" + pitch.joint_id + "号，°）", pitch.joint_id, p, "pitch_deg"),
+                angle("肩侧摆目标角度（" + roll.joint_id + "号，°）", roll.joint_id, p, "roll_deg"),
+                numeric("过渡时长（ms）", p, "duration_ms", 10, undefined, 10),
+                element("p", "field-note", "仅调整所选手臂的两个肩关节。绝对角度需按实际取物高度调试。"));
+            } else if (step.type === "head_yaw" || step.type === "head_pitch") {
+                const id = step.type === "head_yaw" ? 21 : 22;
+                body.append(angle(core.jointName(id) + "目标角度（" + id + "号，°）", id, p, "target_deg"),
+                    numeric("过渡时长（ms）", p, "duration_ms", 10, undefined, 10),
+                    element("p", "field-note", "仅调整" + id + "号舵机，使用绝对角度；请按实际视线调试。"));
+            } else if (step.type === "turn_left") {
+                body.append(numeric("左转角度（°，0～90）", p, "angle_deg", ...core.turnLeftLimits, 0.1),
+                    element("p", "field-note", "原地左转；0° 不动作；转向由行走控制器按每步不超过 10° 执行；转完自动恢复左转前的关节角度。"));
+            } else if (step.type === "walk_distance") {
+                body.append(numeric("行走距离（cm）", p, "distance_cm", core.walkDistanceLimits.minDistance, undefined, "any"),
+                    numeric("步幅（cm，0.1～7）", p, "step_cm", core.walkDistanceLimits.minStep, core.walkDistanceLimits.maxStep, "any"),
+                    element("p", "field-note", "距离为 0 时不动作；距离必须是步幅的整数倍，不能整除时保存会报错。"));
+            } else if (step.type === "gripper") {
+                body.append(field("夹爪", select([["right", "右手"], ["left", "左手"], ["both", "双手"]], p.hand, hand => {
+                    p.hand = hand;
+                    rebuild();
+                })));
+                if (p.hand === "right" || p.hand === "both") body.append(angle("右手爪目标角度（19号，°）", 19, p, "right_deg"));
+                if (p.hand === "left" || p.hand === "both") body.append(angle("左手爪目标角度（20号，°）", 20, p, "left_deg"));
+                body.append(numeric("过渡时长（ms）", p, "duration_ms", 10, undefined, 10),
+                    element("p", "field-note", "仅调整所选夹爪。右爪角度范围为 -35～0°，左爪为 0～35°；切换手时分别保留角度。"));
             } else if (step.type === "source_module") {
                 sourceEditor(body, step, update, rebuild);
             } else if (step.type === "sdk_pose") {
@@ -387,7 +477,8 @@
                 filename.oninput = () => { p.file = filename.value; update(); };
                 body.append(field("机器人音频文件名", filename), numeric("播放后间隔（ms）", p, "delay_ms", 0));
             } else if (step.type === "call_action") {
-                body.append(field("动作", select(actionOptions.map(a => [a.id, a.name]), p.action_id, v => { p.action_id = v; update(); })));
+                const availableActions = armOnly ? actionOptions.filter(action => postureReferences(insideLean, insideKnee).call_action.has(action.id)) : actionOptions;
+                body.append(field("动作", select(availableActions.map(a => [a.id, a.name]), p.action_id, v => { p.action_id = v; update(); })));
             } else {
                 if (step.type === "move_joint") targetRow(p, []);
                 if (step.type === "pose") {
@@ -400,7 +491,8 @@
             }
         }
 
-        function stepRow(step, i, {sequence = steps, refresh = showStep, parentUpdate, loopCount} = {}) {
+        function stepRow(step, i, {sequence = steps, refresh = showStep, parentUpdate, loopCount, insideLean = false, insideKnee = false} = {}) {
+            const armOnly = insideLean || insideKnee;
             const row = element("details", "module-step");
             const summary = element("summary");
             const number = element("span", "module-step-number", String(i + 1));
@@ -420,12 +512,13 @@
                 editor.replaceChildren();
                 const line = element("div", "module-step-head");
                 const kinds = Object.entries({...(sequence === steps ? stepTypes : types), ...nestedTypes})
-                    .filter(([key]) => (key !== "call_action" || actionOptions.length) &&
-                        (key !== "call_module" || firstCall || step.type === key));
+                    .filter(([key]) => (!armOnly || armTypes.has(key) || (key === "knee_bend" && insideLean && !insideKnee)) &&
+                        (key !== "call_action" || (armOnly ? postureReferences(insideLean, insideKnee).call_action.size : actionOptions.length)) &&
+                        (key !== "call_module" || (armOnly ? postureReferences(insideLean, insideKnee).call_module.size : firstCall || step.type === key)));
                 const type = select(kinds, step.type, value => {
                     step.type = value;
                     delete step.sourceDraft;
-                    step.params = defaults(value, i, loopCount);
+                    step.params = defaults(value, i, loopCount, insideLean, insideKnee);
                     rebuild(".module-step-head select");
                 });
                 type.setAttribute("aria-label", "第 " + (i + 1) + " 步类型");
@@ -446,7 +539,7 @@
                         refresh(Math.min(i, sequence.length - 1));
                     }));
                 const body = element("div", "module-params");
-                editParams(body, step, update, rebuild, loopCount);
+                editParams(body, step, update, rebuild, loopCount, insideLean, insideKnee);
                 editor.append(line, body);
                 for (const key of core.branchKeys(step.type)) {
                     const items = step.params[key];
@@ -457,6 +550,8 @@
                     function redraw() {
                         update();
                         const options = {sequence: items, refresh: redraw, parentUpdate: update,
+                            insideLean: insideLean || step.type === "body_lean",
+                            insideKnee: insideKnee || step.type === "knee_bend",
                             loopCount: step.type === "repeat" ? step.params.count : loopCount};
                         section.replaceChildren(head, ...items.map((child, index) => stepRow(child, index, options)));
                     }
@@ -464,6 +559,11 @@
                     redraw();
                     editor.append(section);
                 }
+                if (step.type === "body_lean") editor.append(element("p", "field-note",
+                    "内部动作结束后固定等待 2 秒，再恢复前倾前 3、9 号关节角度；手臂和夹爪保持结束位置。"));
+                if (step.type === "knee_bend") editor.append(element("p", "field-note", insideLean
+                    ? "内部动作结束后恢复进入屈膝前的前倾腿姿；随后继续外层前倾动作。手臂和夹爪保持结束位置。"
+                    : "内部动作结束后恢复屈膝前腿部姿态；手臂和夹爪保持结束位置。需要保持多久，可在内部添加等待。"));
                 if (focusSelector) editor.querySelector(focusSelector)?.focus();
             }
             row.addEventListener("toggle", () => {

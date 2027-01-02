@@ -7,6 +7,24 @@
     };
     const activeStates = new Set(["uploading", "running", "stopping", "unknown"]);
 
+    function traceText(event) {
+        if (!event || typeof event !== "object") return "";
+        const at = [event.conditionId || event.nodeId, Array.isArray(event.path) ? event.path.join(" / ") : "",
+            Array.isArray(event.iterations) && event.iterations.length ? "循环轮次 " + event.iterations.join(" / ") : ""].filter(Boolean).join(" · ");
+        let result = "";
+        if (event.event === "sample")
+            result = `采样 ${event.sample}/${event.samples}：${event.value === true ? "True" : event.value === false ? "False" : "未知"}，预期 ${event.expected === false ? "False" : "True"}，连续命中 ${event.hits}/${event.consecutive}`;
+        else if (event.event === "branch")
+            result = "最终分支：" + (event.branch === "body" ? "满足时" : event.branch === "otherwise" ? "否则" : event.branch)
+                + (Number.isInteger(event.sample) ? `，读取 ${event.sample}/${event.samples} 次，连续命中 ${event.hits}/${event.consecutive}` : "");
+        else if (event.event === "condition_error")
+            result = "判断异常：" + [event.errorType, event.error].filter(Boolean).join(": ");
+        else if (event.event === "condition_start") result = "开始判断";
+        else if (event.event === "loop") result = "最近执行的循环";
+        else if (event.event === "step") result = "最近执行的步骤";
+        return [at, result].filter(Boolean).join("\n");
+    }
+
     function mount({getProject, getProgram, prepareRun, setExecuting}) {
         const el = name => document.getElementById("robot-" + name);
         const offline = location.protocol === "file:";
@@ -38,6 +56,7 @@
             } else {
                 title = labels[state] || "状态未知";
                 if (state === "idle" && !status.connected) title = "未连接";
+                if (state === "failed" && status.connected) title = "已连接 · 上次任务失败";
                 if (state === "failed" && !status.connected) title = "连接失败";
                 const node = nodeId && getProject().nodes.find(n => n.id === nodeId);
                 if (node) {
@@ -46,12 +65,19 @@
                         name = getProject().actions.find(a => a.id === node.params.action_id)?.name;
                     if (node.type === "call_module")
                         name = getProject().modules?.find(m => m.id === node.params.module_id)?.name;
-                    const types = {move_joint: "关节转到", pose: "同步姿态", wait: "等待", repeat: "循环", if_bool: "如果…否则"};
+                    const types = {move_joint: "关节转到", pose: "同步姿态", prepare_grasp: "举手 · 取物准备",
+                        head_yaw: "摆头", head_pitch: "低头", gripper: "开闭夹爪", turn_left: "左转", walk_distance: "可变距离行走",
+                        body_lean: "身体前倾", knee_bend: "屈膝", wait: "等待", repeat: "循环", if_bool: "如果…否则"};
                     detail = (name || types[node.type] || node.type) + " · " + nodeId;
                 } else if (state === "unknown") {
                     detail = "连接中断，请在连接设置中重新连接，确认任务状态";
                 } else if (state === "failed") {
-                    detail = status.message || "";
+                    detail = status.connected
+                        ? (status.stopEscalated
+                            ? "上次任务在请求停止后没有退出，已发送 " + status.stopEscalated +
+                              " 强制终止；请确认机器人 BodyHub 状态后再运行。"
+                            : "上次任务执行失败，SSH 连接正常；在连接设置中查看任务记录。")
+                        : status.message || "";
                 } else {
                     detail = status.target || "";
                 }
@@ -73,7 +99,31 @@
             const canConnect = available && !pending && (!active || state === "unknown") && state !== "connecting";
             el("connect").disabled = !canConnect;
             display(el("connect"), status?.connected || state === "unknown" ? "重新连接" : "连接机器人");
-            display(el("connection-status"), [status?.target, status?.message, actionError].filter(Boolean).join(" · "));
+            const connectionMessage = pending === "connect" || state === "connecting" ? "正在连接机器人"
+                : status?.connected ? "已通过 SSH 连接" : status?.message;
+            display(el("connection-status"), [status?.target, connectionMessage, actionError].filter(Boolean).join(" · "));
+            const decision = status?.decision;
+            const progress = status?.progress;
+            const task = [
+                status?.jobId && state === "failed" ? "上次任务结果：执行失败" : "",
+                status?.jobId ? "任务 ID：" + status.jobId : "",
+                status?.projectHash ? "工程 SHA-256：" + status.projectHash : "",
+                status?.codeHash ? "运行代码 SHA-256：" + status.codeHash : ""
+            ].filter(Boolean).join("\n");
+            el("trace").hidden = !task;
+            display(el("task"), task);
+            display(el("progress"), traceText(progress));
+            display(el("decision"), traceText(decision));
+            display(el("parameters"), decision?.parameters ? "本次判断参数：\n" + JSON.stringify(decision.parameters, null, 2) : "");
+            const evidence = [
+                status?.evidenceDir ? "机器人证据目录：\n" + status.evidenceDir : "",
+                ...[["完整输出", "logPath"], ["逐次事件", "eventsPath"], ["运行代码", "codePath"], ["任务信息", "metadataPath"]]
+                    .filter(([, key]) => status?.[key]).map(([label, key]) => label + "：\n" + status[key])
+            ].filter(Boolean).join("\n\n");
+            display(el("evidence"), evidence);
+            const evidenceErrors = Array.isArray(status?.evidenceErrors) ? status.evidenceErrors : [];
+            display(el("evidence-warning"), evidenceErrors.length ? "记录保存异常：" + evidenceErrors.join("；") : status?.evidenceComplete === false ? "本次记录不完整，请核对机器人上的日志。" : "");
+            el("evidence-note").hidden = !evidence;
             const log = Array.isArray(status?.logs) ? status.logs.join("\n") : "";
             el("log").hidden = !log;
             display(el("log-lines"), log);

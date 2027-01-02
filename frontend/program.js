@@ -7,6 +7,14 @@
         wait: ["duration_ms"],
         move_joint: ["joint_id", "target_deg", "duration_ms"],
         pose: ["targets", "duration_ms"],
+        prepare_grasp: ["arm", "pitch_deg", "roll_deg", "duration_ms"],
+        head_yaw: ["target_deg", "duration_ms"],
+        head_pitch: ["target_deg", "duration_ms"],
+        gripper: ["hand", "right_deg", "left_deg", "duration_ms"],
+        turn_left: ["angle_deg"],
+        walk_distance: ["distance_cm", "step_cm"],
+        body_lean: ["body", "offset_deg"],
+        knee_bend: ["body"],
         call_action: ["action_id"],
         call_module: ["module_id", "args"],
         repeat: ["count", "body", "module_id", "args"],
@@ -18,6 +26,12 @@
 {"kind":"program","name":"流程名称","modules":[],"steps":[{"type":"wait","params":{"duration_ms":500}}]}。
 steps 为插入主画布的步骤，不写 start、连线或坐标。每步有 type 与 params。允许的 type 和对应参数名为 ${JSON.stringify(fields)}。
 优先复用提供的动作和模块。call_action 引用 actions 里的动作，call_module 引用 modules 中的动作模块或新定义的模块。已有模块只能按 ID 引用，不要在输出的 modules 里重新定义。输入参数见 inputs，使用 args 传值。move_joint 的角度须在对应关节范围内；pose.targets 为 [{joint_id,target_deg}]。repeat 的 count 为 1 至 10000 的整数。
+举手和取物准备优先使用 prepare_grasp：arm 为 right 或 left，pitch_deg 和 roll_deg 分别是肩前后摆、肩侧摆的绝对目标角（度），duration_ms 为正的10毫秒整数倍。右手只动13/14、左手只动16/17，不控制肘、夹爪或行走；不能把厘米高度直接当角度。缺少已标定目标时沿用当前流程或询问角度，不猜测抓取姿态。
+摆头用 head_yaw（固定21号，target_deg 为 -85 至85度）；低头用 head_pitch（固定22号，target_deg 为 -20 至30度）。开闭夹爪用 gripper：hand 为 right、left 或 both，只控制19号右爪、20号左爪或两爪；right_deg 为 -35 至0度，left_deg 为0至35度，两个角度字段均必填有效。上述角度均为绝对目标，duration_ms 为正的10毫秒整数倍；不添加 joint_id 或自动回位。
+原地左转用 turn_left：angle_deg 为 0 至 90 度的左转角度，不含 duration_ms；0 度不动作，转向由行走控制器按每步不超过 10 度执行。左转会进入行走状态，编译结果会在转向后自动恢复转向前的关节角度；不要用全身轨迹模拟转向。
+可变距离前进行走用 walk_distance：distance_cm 为行走距离（不小于 0 cm），step_cm 为每步步幅（0.1 至 7 cm），均不含 duration_ms；distance_cm 必须能被 step_cm 整除（如 22 与 5.5 为 4 步），不能整除时应报错并询问用户，不要自行改小步幅或省略余量。distance_cm 为 0 时不动作。行走会进入 BodyHub 行走状态，编译结果会在行走后自动恢复行走前的关节角度；不要用全身轨迹模拟前进。
+身体前倾用 body_lean：body 为前倾后执行的步骤列表；offset_deg 为可选的相对前倾关节增量（0至30度的有限数），有此参数时仅把3号目标设为进入角度加offset_deg、9号目标设为进入角度减offset_deg。这不是机身实际倾角，关节范围也不保证平衡；新调试从1度开始，不自动递增，不自行猜测稳定角度。旧工程未提供offset_deg时保留固定目标3=23/9=-23。body完成后固定等待2秒，再仅将3/9号恢复到进入本块前的角度。body内可用13至20号手臂和夹爪、等待、循环、只读条件，以及专用屈膝容器knee_bend；引用轨迹或步骤模块也须通过相同范围检查，禁止头部、任意腿部命令、行走、再次前倾和Python/源码动作。
+屈膝用 knee_bend：唯一参数 body 为蹲住后执行的步骤列表，只允许13至20号手臂和夹爪、等待、循环、只读条件和可静态验证的手部轨迹或步骤模块。先根据已有下蹲轨迹控制3/4/5/9/10/11号，完成body后才恢复进入前六个腿部关节，不额外插入固定等待；需要停留时在body内加wait。可置于body_lean内部，起身时先恢复到进入屈膝前的前倾腿姿，然后外层等待2秒再回正；屈膝内部禁止再次屈膝或身体前倾。两种容器的回退均保留手臂/夹爪的结束姿态。可用prepare_grasp选左右肩、gripper选左右或双爪、move_joint/pose选13至20号。不要自行生成新的抓取角度或声称一定避开椅子；新机器人必须重新实测。
 新模块在输出 modules 内定义，最多 16 个。每个使用新的简短英文 id、中文 name。组合写 {"id":"greet","name":"问候","kind":"steps","steps":[...]}，可引用其他模块，禁止递归。自定义算法写 {"id":"near","name":"距离检测","kind":"python","source":"完整的 Python 源码"}。只定义会用到的模块。动作 ID 与模块 ID 不能混用。
 repeat.params.body 是每次循环执行的步骤列表。if_bool.params.body 与 otherwise 分别是条件满足和不满足时的步骤列表。每个列表与 steps 同格式，允许嵌套。也可用 module_id、else_module_id 分别代替 body、otherwise 引用单个模块，不执行写 null。同一区域不可同时提供两者。
 if_bool.params 在循环内部可用 operand="iteration"、operator（==、!=、<、<=、>、>= 之一）、threshold（1 至 10000 的整数）比较最近一层循环的轮次，从 1 开始，不读传感器，不提供采样参数。
@@ -92,7 +106,7 @@ if_bool.params 在循环内部可用 operand="iteration"、operator（==、!=、
                 "请用图像和 OpenCV 实现感知逻辑");
             return {id, name, kind, source, ...info};
         });
-        const {ordered, moduleChains} = core.inspectProgram({...chain(draft.steps), modules},
+        const {ordered, moduleChains} = core.inspectProgram({...chain(draft.steps), modules, actions},
             new Set(actions.map(a => a.id)), available);
         const used = core.dependencies(ordered, moduleChains);
         const predicates = new Set([...available, ...modules].filter(core.isCondition).map(m => m.id));

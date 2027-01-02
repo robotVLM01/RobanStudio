@@ -19,6 +19,7 @@ from robot_ssh import RobotSSH
 
 BACKEND = Path(__file__).resolve().parent
 FRONTEND = BACKEND.parent / "frontend"
+PICKUP_PROJECT = BACKEND.parent / "examples" / "pick-place" / "取物" / "完整取物示范.roban.json"
 STATIC = frozenset(("index.html" , "core.js" , "python-guard.js" , "python-robot.js" , "studio.js" , "actions.js" , "graph.js" ,
                     "presets.js" , "course-data.js" , "course-examples.js" , "course-sources.js" , "course-groups.js" , "robot-panel.js" , "studio.css" , "graph.css" ,
                     "actions.css" , "robot-panel.css" , "modules.js" , "modules.css" , "fields.css" ,
@@ -220,6 +221,20 @@ class Handler(BaseHTTPRequestHandler):
             self.json_reply(200 , self.server.studio.status())
         elif path == "/api/model-settings":
             self.json_reply(200 , self.server.studio.model_settings.status())
+        elif path == "/api/builtin-projects/pickup":
+            try:
+                source = PICKUP_PROJECT.read_bytes()
+                if len(source) > MAX_PROJECT_BYTES:
+                    raise ValueError("工程文件超过 4 MiB")
+                project = json.loads(source.decode("utf-8-sig"))
+                if not isinstance(project , dict):
+                    raise ValueError("工程文件必须是 JSON 对象")
+            except FileNotFoundError:
+                self.json_reply(404 , {"error": "未找到内置取物工程，请完整下载 examples/pick-place/取物 文件夹"})
+            except (OSError , UnicodeError , ValueError) as error:
+                self.json_reply(422 , {"error": "内置取物工程读取失败：" + str(error)})
+            else:
+                self.json_reply(200 , project)
         elif path == "/" or path[1:] in STATIC:
             name = "index.html" if path == "/" else path[1:]
             self.reply(200 , (FRONTEND / name).read_bytes() ,

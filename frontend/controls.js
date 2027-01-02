@@ -203,6 +203,36 @@
     // The inspector and the step editor share the same bindings, including per-call defaults.
     function flowFields({type, params: p}, modules, commit, {edit, bind, loopCount}) {
         const root = document.createDocumentFragment();
+        if (type === "body_lean") {
+            if (Object.hasOwn(p, "offset_deg")) {
+                const input = element("input");
+                input.type = "number";
+                input.id = "lean-offset";
+                input.min = 0;
+                input.max = 30;
+                input.step = 0.1;
+                input.required = true;
+                input.value = p.offset_deg;
+                bind(input, (q, value) => { q.offset_deg = value; });
+                root.append(field("前倾增量（度）", input, edit ? "field" : "module-field"),
+                    element("p", "field-note", "相对于进入姿态：3 号增加此角度、9 号减少此角度，软件输入范围 0 至 30 度。这是关节增量，不是机身真实倾角，也不保证平衡；0 度保持进入姿态。"));
+            } else {
+                const enable = button("启用相对调节（从 1 度开始）", () => commit(q => { q.offset_deg = 1; }));
+                enable.id = "lean-relative-enable";
+                enable.className = "form-button";
+                root.append(element("p", "field-note", "旧版固定目标：3 号 23 度、9 号 −23 度。当前工程保持原执行方式；启用相对调节后可修改前倾增量。"), enable);
+            }
+            root.append(element("p", "field-note", "先前倾身体，保持前倾执行内部动作；可添加 13 至 20 号手臂和夹爪、等待，以及屈膝容器，可分别选择左右手。"),
+                element("p", "field-note", "执行顺序：前倾 → 内部动作 → 固定等待 2 秒 → 恢复前倾前 3、9 号关节角度。"));
+            return root;
+        }
+        if (type === "knee_bend") {
+            root.append(element("p", "field-note", "先屈膝并保持，执行内部手臂、夹爪和等待动作；手臂与夹爪仅允许 13 至 20 号，可选择左右手。"),
+                element("p", "field-note", "屈膝深度会根据当前腿姿和关节范围自动限制，实际深度见机器人输出。"),
+                element("p", "field-note", "执行顺序：屈膝 → 内部动作 → 恢复屈膝前腿部姿态；保持时长可用内部等待积木调整。"),
+                element("p", "field-note", "嵌在身体前倾中时，先恢复进入屈膝前的前倾腿姿，再继续外层动作。内部不能再次前倾或屈膝。"));
+            return root;
+        }
         const row = (title, input) => field(title, input, edit ? "field" : "module-field");
         const find = id => modules.find(m => m.id === id);
         const options = items => items.map(m => [m.id, resourceName(modules, m)]);

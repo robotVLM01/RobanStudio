@@ -301,6 +301,20 @@ def check_robot_dependencies(metadata , action_ids , uses):
         raise ValueError('Python module dependencies do not match its source')
 
 
+def _robot_cv_bridge(native_bridge):
+    class ImageBridge(object):
+        def __init__(self):
+            self._bridge = native_bridge()
+
+        def imgmsg_to_cv2(self , img_msg , desired_encoding = 'passthrough'):
+            # Kinetic's Boost.Python codecs require a native Python 2 str.
+            # Keep Unicode in module code and normalize only at this boundary.
+            if isinstance(desired_encoding , _robot_text):
+                desired_encoding = str(desired_encoding)
+            return self._bridge.imgmsg_to_cv2(img_msg , desired_encoding)
+    return ImageBridge
+
+
 def run_robot_module(source , robot , action_ids , uses , arguments = None):
     tree , imports , metadata = _robot_tree(source)
     check_robot_dependencies(metadata , action_ids , uses)
@@ -344,6 +358,8 @@ def run_robot_module(source , robot , action_ids , uses , arguments = None):
         for key in _ROBOT_LIBRARIES[module]:
             if hasattr(native , key):
                 value = getattr(native , key)
+                if module == 'cv_bridge' and key == 'CvBridge':
+                    value = _robot_cv_bridge(value)
                 setattr(package , key , value)
                 if module in ('std_msgs.msg' , 'sensor_msgs.msg'):
                     messages.add(value)

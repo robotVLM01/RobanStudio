@@ -8,6 +8,17 @@ import uuid
 from robot_common import _ACTIVE , _MESSAGES , _REMOTE , target_fields
 
 
+def _empty_trace():
+    # Old supervisors omit these fields. Each accepted status is a snapshot,
+    # so omitted evidence must never carry over from a different task.
+    return dict(progress = None , decision = None , evidenceDir = None , logPath = None ,
+                eventsPath = None , codePath = None , metadataPath = None , codeHash = None ,
+                evidenceComplete = None , evidenceErrors = [] , processState = None ,
+                supervisorError = None , eventSequence = None , bootId = None ,
+                createdAt = None , startedAt = None , finishedAt = None , stopRequestedAt = None ,
+                stopEscalated = None)
+
+
 class RobotSSH:
     def __init__(self , host , user , port = 22 , password = None):
         self.host , self.user , self.port = target_fields(host , user , port)
@@ -19,6 +30,7 @@ class RobotSSH:
         self._watcher = None
         self._state = dict(state = 'idle' , connected = False , jobId = None , projectHash = None ,
                            nodeId = None , nodeIds = [] , logs = [] , message = '尚未连接')
+        self._state.update(_empty_trace())
 
     def _drop_client(self):
         client , self._client = self._client , None
@@ -73,7 +85,10 @@ class RobotSSH:
 
     def _accept(self , remote):
         state = remote['state']
-        self._update(**dict(remote , connected = True , exitCode = remote.get('exitCode') , message = _MESSAGES[state]))
+        values = _empty_trace()
+        values.update(remote)
+        values.update(connected = True , exitCode = remote.get('exitCode') , message = _MESSAGES[state])
+        self._update(**values)
 
     def _lost(self , exc):
         state = self.status()['state']
@@ -120,7 +135,8 @@ class RobotSSH:
                 raise RuntimeError('机器人上已有尚未结束的任务')
             job = uuid.uuid4().hex
             self._update(state = 'uploading' , message = _MESSAGES['uploading'] , jobId = job ,
-                         projectHash = project_hash , nodeId = None , nodeIds = list(node_ids) , logs = [] , exitCode = None)
+                         projectHash = project_hash , nodeId = None , nodeIds = list(node_ids) , logs = [] ,
+                         exitCode = None , **_empty_trace())
             try:
                 self._accept(self._request('start' , dict(jobId = job , code = code ,
                                                           nodeIds = list(node_ids) , projectHash = project_hash)))

@@ -197,8 +197,8 @@ button svg, .ui-icon { width: 1.1rem; height: 1.1rem; display: inline-block; ver
 .studio-type { width: 30px; height: 30px; border-radius: 8px; display: inline-grid; place-items: center; flex: none; color: var(--typeink); background: var(--typebg); }
 .studio-type svg { width: 17px; height: 17px; }
 .t-start { --typebg: var(--tint-start); --typeink: var(--type-start); }
-.t-move_joint { --typebg: var(--tint-move); --typeink: var(--type-move); }
-.t-pose, .t-if_bool { --typebg: var(--tint-pose); --typeink: var(--type-pose); }
+.t-move_joint, .t-turn_left, .t-walk_distance { --typebg: var(--tint-move); --typeink: var(--type-move); }
+.t-pose, .t-if_bool, .t-prepare_grasp, .t-head_yaw, .t-head_pitch, .t-gripper { --typebg: var(--tint-pose); --typeink: var(--type-pose); }
 .t-call_action { --typebg: var(--tint-action); --typeink: var(--type-action); }
 .t-wait, .t-repeat { --typebg: var(--tint-wait); --typeink: var(--type-wait); }
 .studio-type.t-call_module, .studio-type.t-code { color: var(--type-module); background: var(--tint-module); }
@@ -206,6 +206,7 @@ button svg, .ui-icon { width: 1.1rem; height: 1.1rem; display: inline-block; ver
 .library-row button { border: 0; background: transparent; }
 .library-row .iconbtn { flex: none; width: 28px; height: 28px; }
 .library-row .iconbtn:hover:enabled { color: var(--accent); background: var(--panel); }
+.library-row.action-row .iconbtn { width: 25px; height: 25px; }
 .library-main { flex: 1; min-width: 0; min-height: 32px; padding: 0; justify-content: flex-start; text-align: left; font-size: .875rem; gap: 7px; }
 .library-caption { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; text-align: left; }
 .library-caption small, .hint, .field-note { color: var(--sub); font-size: .75rem; font-weight: 450; line-height: 1.55; overflow-wrap: anywhere; }
@@ -216,6 +217,8 @@ button svg, .ui-icon { width: 1.1rem; height: 1.1rem; display: inline-block; ver
 .action-group .library-caption { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 7px; font-weight: 500; }
 .action-group .library-caption small { flex: none; font-variant-numeric: tabular-nums; }
 .action-group .library-caption:has(.needs-function) { display: grid; gap: 2px; }
+.action-group .tool-item.grasp-tool .library-caption { display: grid; gap: 2px; }
+.action-group .tool-item.grasp-tool .library-caption small { text-align: left; }
 .saved-group.current { border-color: color-mix(in srgb, var(--accent) 70%, var(--border)); background: color-mix(in srgb, var(--accent-soft) 72%, var(--panel)); }
 .saved-group.current .studio-type, .saved-group.current .library-caption > span { color: var(--accent); }
 .saved-group.current .library-caption { font-weight: 600; }
@@ -229,6 +232,10 @@ button svg, .ui-icon { width: 1.1rem; height: 1.1rem; display: inline-block; ver
 .course-search::placeholder { color: var(--sub); }
 .center { display: grid; grid-template-rows: minmax(180px, 1fr) minmax(146px, 30%); }
 .canvas-area { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.canvas-area.is-fullscreen { position: fixed; inset: 0; z-index: 10; background: var(--canvas); }
+.canvas-fullscreen { min-height: 32px; margin-left: 6px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--sub); font-size: .8125rem; }
+.canvas-fullscreen:hover { background: var(--subtle); color: var(--ink); }
+.canvas-fullscreen[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 .canvas-header { flex: none; background: var(--panel); }
 .canvas-hint { position: absolute; bottom: 18px; right: var(--panel-gutter); display: inline-flex; align-items: center; gap: 5px; color: var(--sub); font-size: .72rem; pointer-events: none; }
 .canvas-hint svg { width: 13px; height: 13px; }
@@ -382,6 +389,8 @@ button svg, .ui-icon { width: 1.1rem; height: 1.1rem; display: inline-block; ver
     .workspace.is-authoring:not(.is-settings) > .toolbox { display: none; }
     .library-row { display: grid; grid-template-columns: minmax(0, 1fr) 28px; }
     .library-main { grid-row: span 2; }
+    .library-row.action-row { grid-template-columns: minmax(0, 1fr) repeat(3, 25px); }
+    .library-row.action-row .library-main { grid-row: auto; }
 }
 @media (prefers-contrast: more) {
     :root { --line: var(--sub); --border: var(--ink); --grid-dot: var(--wire); }

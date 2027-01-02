@@ -4,6 +4,7 @@
 # 工程：举手与自定义模块示例
 
 import rospy
+import sys
 import math
 from motion.bezierPlan import BezierPlan , toKeyFrames
 from motion.motionControl import (GetJointAngle , ResetBodyhub , SendJointCommand ,
@@ -60,6 +61,134 @@ def play_tracks(tracks):
         SendJointCommand(2 , ids , list(positions))
         WaitTrajectoryExecute()
     WaitTrajectoryExecute(True)
+
+
+def _bodyhub_busy(error):
+    name = type(error).__name__
+    text = str(error).lower()
+    return name in ('ServiceException' , 'ROSException') or 'service' in text or 'fsm' in text or 'busy' in text
+
+
+def bodyhub_status():
+    try:
+        from motion.motionControl import GetBodyhubStatus
+        status = GetBodyhubStatus()
+        return 'unknown' if status is None else str(status.data)
+    except Exception:
+        return 'unknown'
+
+
+def _bodyhub_timeout(default):
+    try:
+        import os
+        value = float(os.environ.get('ROBAN_STUDIO_BODYHUB_TIMEOUT' , ''))
+        if value > 0:
+            return value
+    except Exception:
+        pass
+    return default
+
+
+def bodyhub_to_ready(timeout=None, cancelled=None):
+    import time
+    timeout = _bodyhub_timeout(20.0 if timeout is None else timeout)
+    deadline = time.time() + float(timeout)
+    last = None
+    while not rospy.is_shutdown():
+        if cancelled is not None and cancelled():
+            return False
+        try:
+            if SetBodyhubTo_setStatus(2) is True:
+                return True
+        except Exception as error:
+            if not _bodyhub_busy(error):
+                raise
+            last = error
+        if time.time() >= deadline:
+            break
+        time.sleep(0.4)
+    if last is not None:
+        print('BodyHub was still busy while taking control: %s' % last)
+    print('BodyHub state before giving up: %s' % bodyhub_status())
+    return False
+
+
+def bodyhub_ready(timeout=None, cancelled=None):
+    if bodyhub_to_ready(timeout, cancelled) is True:
+        return True
+    if cancelled is not None and cancelled():
+        return False
+    if rospy.is_shutdown():
+        raise rospy.ROSInterruptException('ROS shutdown')
+    raise RuntimeError('BodyHub is not ready for control ID 2 (state=%s). Wait a few seconds and retry; if another node owns BodyHub or FSM service busy persists, run bodyhub_recover.py or restart BodyHub on the robot.' % bodyhub_status())
+
+
+def bodyhub_to_reset(timeout=None):
+    import time
+    timeout = _bodyhub_timeout(10.0 if timeout is None else timeout)
+    deadline = time.time() + float(timeout)
+    last = None
+    while not rospy.is_shutdown():
+        try:
+            result = ResetBodyhub()
+        except Exception as error:
+            if not _bodyhub_busy(error):
+                raise
+            last = error
+        else:
+            if result is True:
+                return True
+            last = result
+        if time.time() >= deadline:
+            break
+        time.sleep(0.4)
+    print('BodyHub reset was not confirmed (result=%r, state=%s). Wait and retry; if FSM service busy persists, restart BodyHub on the robot.' % (last , bodyhub_status()))
+    return False
+
+
+def enter_walking(body, timeout=None):
+    import time
+    timeout = _bodyhub_timeout(20.0 if timeout is None else timeout)
+    deadline = time.time() + float(timeout)
+    last = None
+    while not rospy.is_shutdown():
+        try:
+            result = body.walk()
+        except Exception as error:
+            if not _bodyhub_busy(error):
+                raise
+            last = error
+        else:
+            if result is True:
+                return True
+            last = result
+        if time.time() >= deadline:
+            break
+        time.sleep(0.4)
+    print('BodyHub could not enter walking mode (result=%r, state=%s)' % (last , bodyhub_status()))
+    return False
+
+
+def wait_walking_done_for(body, timeout):
+    import threading
+    timeout = _bodyhub_timeout(timeout)
+    done = [False]
+    failure = [None]
+    def wait():
+        try:
+            body.wait_walking_done()
+            done[0] = True
+        except BaseException as error:
+            failure[0] = error
+    thread = threading.Thread(target=wait)
+    thread.daemon = True
+    thread.start()
+    thread.join(float(timeout))
+    if thread.is_alive():
+        return False
+    if failure[0] is not None:
+        raise failure[0]
+    return True
 
 
 def move_to(targets , duration_ms):
@@ -482,6 +611,20 @@ def check_robot_dependencies(metadata , action_ids , uses):
         raise ValueError('Python module dependencies do not match its source')
 
 
+def _robot_cv_bridge(native_bridge):
+    class ImageBridge(object):
+        def __init__(self):
+            self._bridge = native_bridge()
+
+        def imgmsg_to_cv2(self , img_msg , desired_encoding = 'passthrough'):
+            # Kinetic's Boost.Python codecs require a native Python 2 str.
+            # Keep Unicode in module code and normalize only at this boundary.
+            if isinstance(desired_encoding , _robot_text):
+                desired_encoding = str(desired_encoding)
+            return self._bridge.imgmsg_to_cv2(img_msg , desired_encoding)
+    return ImageBridge
+
+
 def run_robot_module(source , robot , action_ids , uses , arguments = None):
     tree , imports , metadata = _robot_tree(source)
     check_robot_dependencies(metadata , action_ids , uses)
@@ -525,6 +668,8 @@ def run_robot_module(source , robot , action_ids , uses , arguments = None):
         for key in _ROBOT_LIBRARIES[module]:
             if hasattr(native , key):
                 value = getattr(native , key)
+                if module == 'cv_bridge' and key == 'CvBridge':
+                    value = _robot_cv_bridge(value)
                 setattr(package , key , value)
                 if module in ('std_msgs.msg' , 'sensor_msgs.msg'):
                     messages.add(value)
@@ -599,14 +744,21 @@ def module_1(arguments=None):
 
 def main():
     rospy.init_node('roban_studio' , anonymous = True)
-    if SetBodyhubTo_setStatus(2) is not True:
+    if bodyhub_ready() is not True:
         raise RuntimeError('BodyHub is not ready for control ID 2')
     try:
         action_1()  # 举手
         rospy.sleep(1000 / 1000.0)
         module_1()  # 头部回正示例
     finally:
-        ResetBodyhub()
+        failed = sys.exc_info()[0] is not None
+        try:
+            if bodyhub_to_reset() is not True:
+                raise RuntimeError('Could not confirm BodyHub reset')
+        except BaseException as reset_error:
+            if not failed:
+                raise
+            sys.stderr.write('BodyHub reset failed; original task error preserved: %s\n' % reset_error)
 
 
 if __name__ == '__main__':
